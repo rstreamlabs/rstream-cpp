@@ -190,6 +190,7 @@ std::string inventory_http::header(http::field name) const { return std::string(
 asio::awaitable<std::string> inventory_http::chunk()
 {
   check();
+  if (m_read_error) throw system_error(m_read_error);
   std::array<char, 8192> block;
   while (!m_parser.is_done()) {
     auto& body = m_parser.get().body();
@@ -198,8 +199,9 @@ asio::awaitable<std::string> inventory_http::chunk()
     error_code ec;
     co_await http::async_read_some(m_socket, m_buffer, m_parser, asio::redirect_error(asio::use_awaitable, ec));
     check();
-    if (ec && ec != http::error::need_buffer) throw system_error(ec);
+    if (ec && ec != http::error::need_buffer) m_read_error = ec;
     if (body.size != block.size()) co_return std::string(block.data(), block.size() - body.size);
+    if (m_read_error) throw system_error(m_read_error);
   }
   co_return std::string{};
 }

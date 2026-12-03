@@ -44,6 +44,8 @@ def run(binary, certificate):
 
         def handler(discovery):
             class Server(BaseHTTPRequestHandler):
+                protocol_version = "HTTP/1.1"
+
                 def log_message(self, *_):
                     pass
 
@@ -96,6 +98,9 @@ def run(binary, certificate):
                             return
                         self.send_response(200)
                         self.send_header("Content-Type", "text/event-stream")
+                        self.send_header("Transfer-Encoding", "chunked")
+                        self.send_header("Connection", "close")
+                        self.close_connection = True
                         self.end_headers()
                         initial = {
                             "type": "state.initial",
@@ -106,11 +111,14 @@ def run(binary, certificate):
                             },
                         }
 
-                        def event(obj):
+                        def chunk(data):
                             self.wfile.write(
-                                b"data: " + json.dumps(obj).encode() + b"\r\n\r\n"
+                                f"{len(data):x}\r\n".encode() + data + b"\r\n"
                             )
                             self.wfile.flush()
+
+                        def event(value):
+                            chunk(("data: " + json.dumps(value) + "\n\n").encode())
 
                         if name == "bad":
                             event(
@@ -119,11 +127,13 @@ def run(binary, certificate):
                                     "object": {"id": "out-of-order"},
                                 }
                             )
+                            chunk(b"")
                             return
                         if name == "reconnect":
                             if calls.count("/api/sse") == 1:
                                 event(initial)
-                                self.wfile.write(b'data: {"type":"state.initial"')
+                                chunk(b'data: {"type":"state.initial"')
+                                return
                             else:
                                 initial["object"]["tunnels"] = [{"id": "new"}]
                                 event(initial)
@@ -138,7 +148,8 @@ def run(binary, certificate):
                             event({"type": "tunnel.created", "object": {"id": "event"}})
                         elif name == "idle":
                             event(initial)
-                            stop.wait(10)
+                            stop.wait(30)
+                        chunk(b"")
                         return
                     payload = json.dumps(body).encode()
                     self.send_response(200)
@@ -179,7 +190,11 @@ def run(binary, certificate):
         else:
             env["RSTREAM_AUTHENTICATION_TOKEN"] = "device-only"
         try:
-            subprocess.run([binary], check=True, env=env, timeout=25)
+            result = subprocess.run([binary], env=env, timeout=45)
+            if result.returncode:
+                raise RuntimeError(
+                    f"Inventory client exited {result.returncode} (certificate={certificate}, paths={calls}, fixture errors={errors})"
+                )
         finally:
             stop.set()
         assert not errors, errors

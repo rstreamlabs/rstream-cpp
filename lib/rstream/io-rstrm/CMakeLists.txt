@@ -10,6 +10,13 @@ set(LIBRARY_NAME "${PROJECT_NAME}-lib-${LIBRARY_COMPONENT}")
 file(GLOB_RECURSE SOURCES *.cpp)
 file(GLOB_RECURSE HEADERS *.hpp)
 
+if(MSVC AND ENABLE_STRICT_WARNINGS)
+  # Asio buffer iterators in Beast HTTP reads trigger C4702 in optimized MSVC builds.
+  set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/detail/inventory_http.cpp"
+    PROPERTIES COMPILE_OPTIONS /wd4702)
+endif()
+
 # generated sources
 
 set(proto_path ${CMAKE_CURRENT_SOURCE_DIR}/definitions)

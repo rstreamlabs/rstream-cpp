@@ -44,6 +44,7 @@ class inventory_http : public std::enable_shared_from_this<inventory_http> {
   boost::asio::steady_timer m_timer;
   boost::beast::flat_buffer m_buffer;
   boost::beast::http::response_parser<boost::beast::http::buffer_body> m_parser;
+  boost::system::error_code m_read_error;
   bool m_cancelled    = false;
   bool m_timed_out    = false;
   using stop_callback = std::stop_callback<std::function<void()>>;
