@@ -1,11 +1,11 @@
 // See LICENSE file in the project root for license information.
 
-#include <cstdlib>
 #include <iostream>
 
 #include <boost/asio.hpp>
 #include <boost/asio/ssl/error.hpp>
 
+#include <rstream/core/system.hpp>
 #include <rstream/io-rstrm/detail/inventory_http.hpp>
 #include <rstream/io-rstrm/error.hpp>
 #include <rstream/io-rstrm/inventory.hpp>
@@ -103,15 +103,15 @@ int main()
     ctx.run();
     ctx.restart();
     assert(asynchronous.get().m_credential == "proof");
-    if (const char* pat = std::getenv("RSTREAM_TEST_LOCAL_PAT")) {
+    if (auto pat = rstream::core::get_environment_variable("RSTREAM_TEST_LOCAL_PAT")) {
       auto options               = rstrm::turn_client_options::from_config();
       options.m_engine.m_token   = pat;
       options.m_project_endpoint = "localhost";
       options.m_relay            = rstrm::turn_relay{"turn.example.test", "realm.example.test"};
       rstrm::turn_client local(ctx.get_executor(), std::move(options));
       auto derived = local.create_credentials(std::chrono::seconds(600));
-      assert(derived.m_username == std::getenv("RSTREAM_TEST_TURN_USERNAME"));
-      assert(derived.m_credential == std::getenv("RSTREAM_TEST_TURN_PROOF"));
+      assert(derived.m_username == rstream::core::get_environment_variable("RSTREAM_TEST_TURN_USERNAME"));
+      assert(derived.m_credential == rstream::core::get_environment_variable("RSTREAM_TEST_TURN_PROOF"));
       assert(derived.m_urls.size() == 4 && derived.m_urls[0] == "turn:turn.example.test:3478?transport=udp");
     }
     rstrm::client_filter clients;
