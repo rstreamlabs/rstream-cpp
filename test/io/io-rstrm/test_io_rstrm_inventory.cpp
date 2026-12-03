@@ -5,9 +5,11 @@
 #include <boost/asio.hpp>
 #include <boost/asio/ssl/error.hpp>
 
+#include <rstream/core/system.hpp>
 #include <rstream/io-rstrm/detail/inventory_http.hpp>
 #include <rstream/io-rstrm/error.hpp>
 #include <rstream/io-rstrm/inventory.hpp>
+#include <rstream/io-rstrm/turn.hpp>
 #include <rstream/test/assert.hpp>
 
 namespace asio  = boost::asio;
@@ -94,6 +96,24 @@ int main()
     check_transport_error_from_another_library();
     asio::io_context ctx;
     rstrm::inventory_client client(ctx.get_executor());
+    rstrm::turn_client turn(client);
+    auto issued = turn.create_credentials(std::chrono::seconds(19));
+    assert(issued.m_username == "issued" && issued.m_urls.size() == 1 && issued.m_lifetime == std::chrono::seconds(19));
+    auto asynchronous = turn.async_create_credentials(std::chrono::seconds(19), asio::use_future);
+    ctx.run();
+    ctx.restart();
+    assert(asynchronous.get().m_credential == "proof");
+    if (auto pat = rstream::core::get_environment_variable("RSTREAM_TEST_LOCAL_PAT")) {
+      auto options               = rstrm::turn_client_options::from_config();
+      options.m_engine.m_token   = pat;
+      options.m_project_endpoint = "localhost";
+      options.m_relay            = rstrm::turn_relay{"turn.example.test", "realm.example.test"};
+      rstrm::turn_client local(ctx.get_executor(), std::move(options));
+      auto derived = local.create_credentials(std::chrono::seconds(600));
+      assert(derived.m_username == rstream::core::get_environment_variable("RSTREAM_TEST_TURN_USERNAME"));
+      assert(derived.m_credential == rstream::core::get_environment_variable("RSTREAM_TEST_TURN_PROOF"));
+      assert(derived.m_urls.size() == 4 && derived.m_urls[0] == "turn:turn.example.test:3478?transport=udp");
+    }
     rstrm::client_filter clients;
     clients.m_labels = rstrm::inventory_label_filter{{"visible", std::nullopt}};
     auto rows        = client.list_clients(clients, 1);
