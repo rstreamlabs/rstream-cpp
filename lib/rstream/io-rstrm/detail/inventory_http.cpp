@@ -10,6 +10,7 @@
 #include <boost/asio/ssl/error.hpp>
 #include <boost/asio/use_awaitable.hpp>
 
+#include <rstream/core/helpers/asio.hpp>
 #include <rstream/io/detail/stream/async_connect.hpp>
 
 #include "../error.hpp"
@@ -84,7 +85,12 @@ error_code inventory_error(std::exception_ptr failure) noexcept
 bool inventory_retry(const error_code& ec)
 {
   if (ec.category() == http_status) return ec.value() == 408 || ec.value() == 429 || ec.value() == 500 || ec.value() == 502 || ec.value() == 503 || ec.value() == 504;
-  return ec == asio::error::eof || ec == asio::error::connection_reset || ec == asio::error::connection_refused || ec == asio::error::connection_aborted || ec == asio::error::broken_pipe || ec == asio::error::timed_out || ec == asio::error::network_unreachable || ec == asio::error::host_unreachable || ec == asio::error::host_not_found || ec == asio::error::host_not_found_try_again || ec == http::error::end_of_stream || ec == http::error::partial_message || ec == asio::ssl::error::stream_truncated;
+  static const error_code transient[] = {
+      asio::error::eof, asio::error::connection_reset, asio::error::connection_refused, asio::error::connection_aborted,
+      asio::error::broken_pipe, asio::error::timed_out, asio::error::network_unreachable, asio::error::host_unreachable,
+      asio::error::host_not_found, asio::error::host_not_found_try_again, http::error::end_of_stream,
+      http::error::partial_message, asio::ssl::error::stream_truncated};
+  return std::ranges::any_of(transient, [&](const error_code& expected) { return core::helpers::matches_error(ec, expected); });
 }
 
 inventory_owner::inventory_owner(inventory_options options)

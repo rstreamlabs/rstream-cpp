@@ -3,13 +3,29 @@
 #include <iostream>
 
 #include <boost/asio.hpp>
+#include <boost/asio/ssl/error.hpp>
 
+#include <rstream/io-rstrm/detail/inventory_http.hpp>
 #include <rstream/io-rstrm/error.hpp>
 #include <rstream/io-rstrm/inventory.hpp>
 #include <rstream/test/assert.hpp>
 
 namespace asio  = boost::asio;
 namespace rstrm = rstream::io_rstrm;
+
+void check_transport_error_from_another_library()
+{
+  // Header-only Asio can have a separate category instance in a transport DLL.
+  class transport_category final : public boost::system::error_category {
+   public:
+    const char* name() const noexcept override { return asio::ssl::error::get_stream_category().name(); }
+    std::string message(int value) const override { return asio::ssl::error::get_stream_category().message(value); }
+  };
+  const transport_category library_category;
+  assert(rstrm::detail::inventory_retry({asio::ssl::error::stream_truncated, library_category}));
+  assert(!rstrm::detail::inventory_retry({99, library_category}));
+  assert(!rstrm::detail::inventory_retry(rstrm::error::make_error_code(rstrm::error::code::protocol_error)));
+}
 
 asio::awaitable<void> exercise(rstrm::inventory_client& client)
 {
@@ -75,6 +91,7 @@ asio::awaitable<void> exercise(rstrm::inventory_client& client)
 int main()
 {
   try {
+    check_transport_error_from_another_library();
     asio::io_context ctx;
     rstrm::inventory_client client(ctx.get_executor());
     rstrm::client_filter clients;
