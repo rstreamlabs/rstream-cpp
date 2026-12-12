@@ -74,6 +74,19 @@ other work. The program starts it with `co_spawn`, observes its exception in
 the completion handler and closes the control client on both success and
 failure. The same main thread runs the event loop.
 
+## Read and follow Engine inventory
+
+`inventory_client` accepts the same configured Engine and identity as the runtime.
+`list_clients` and `list_tunnels` block on the calling thread. Their `async_list_*`
+counterparts accept an Asio completion token. A projected field is a `std::optional`.
+
+To keep a registry current, select the categories you need and replace its contents
+with each snapshot. A disconnected watch marks its last view stale, then obtains
+a fresh snapshot on reconnect. Keep one `async_next` outstanding per watch.
+`close()` cancels a pending read. Use `events(filter)` when you need the individual
+Engine events for one connection. See the [list](../example/io-rstrm/api-list-inventory.cpp)
+and [watch](../example/io-rstrm/api-watch-tunnels.cpp) examples.
+
 ## Continue with application I/O
 
 Completion style and interface choice are independent: clients, direct sockets,
