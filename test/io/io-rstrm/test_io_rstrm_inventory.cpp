@@ -97,12 +97,23 @@ int main()
     asio::io_context ctx;
     rstrm::inventory_client client(ctx.get_executor());
     rstrm::turn_client turn(client);
+    try {
+      turn.create_credentials(std::chrono::seconds(19), rstrm::turn_mode::local);
+      assert(false);
+    }
+    catch (const boost::system::system_error& error) {
+      assert(error.code() == rstrm::error::code::invalid_configuration);
+    }
     auto issued = turn.create_credentials(std::chrono::seconds(19));
     assert(issued.m_username == "issued" && issued.m_urls.size() == 1 && issued.m_lifetime == std::chrono::seconds(19));
     auto asynchronous = turn.async_create_credentials(std::chrono::seconds(19), asio::use_future);
     ctx.run();
     ctx.restart();
     assert(asynchronous.get().m_credential == "proof");
+    auto remote = turn.async_create_credentials(std::chrono::seconds(19), rstrm::turn_mode::engine, asio::use_future);
+    ctx.run();
+    ctx.restart();
+    assert(remote.get().m_username == "issued");
     if (auto pat = rstream::core::get_environment_variable("RSTREAM_TEST_LOCAL_PAT")) {
       auto options               = rstrm::turn_client_options::from_config();
       options.m_engine.m_token   = pat;
@@ -110,6 +121,7 @@ int main()
       options.m_relay            = rstrm::turn_relay{"turn.example.test", "realm.example.test"};
       rstrm::turn_client local(ctx.get_executor(), std::move(options));
       auto derived = local.create_credentials(std::chrono::seconds(600));
+      assert(local.create_credentials(std::chrono::seconds(600), rstrm::turn_mode::local).m_credential == derived.m_credential);
       assert(derived.m_username == rstream::core::get_environment_variable("RSTREAM_TEST_TURN_USERNAME"));
       assert(derived.m_credential == rstream::core::get_environment_variable("RSTREAM_TEST_TURN_PROOF"));
       assert(derived.m_urls.size() == 4 && derived.m_urls[0] == "turn:turn.example.test:3478?transport=udp");

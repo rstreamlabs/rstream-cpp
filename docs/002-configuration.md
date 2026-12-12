@@ -70,6 +70,12 @@ reuse its certificate discovery cache. `create_credentials(lifetime)` returns th
 ICE URLs and expiry interval. `async_create_credentials` accepts an Asio completion
 token. Managed TURN must be enabled for the deployment.
 
+The default mode is `turn_mode::automatic`. To require offline derivation, pass
+`turn_mode::local` after the lifetime. Missing inputs produce a configuration
+error before any connection. To request credentials directly from the Engine,
+pass `turn_mode::engine`. Both overloads keep the completion token last for
+asynchronous calls.
+
 ## Trust the engine
 
 The engine TLS connection verifies the certificate chain and the peer identity.

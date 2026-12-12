@@ -8,6 +8,10 @@
 
 namespace rstream::io_rstrm {
 
+enum class turn_mode { automatic,
+                       local,
+                       engine };
+
 struct turn_relay {
   std::string m_domain;
   std::string m_realm;
@@ -38,14 +42,22 @@ class turn_client {
   void close() noexcept;
   turn_credentials create_credentials(std::chrono::seconds lifetime = std::chrono::minutes(10)) const;
 
+  turn_credentials create_credentials(std::chrono::seconds lifetime, turn_mode mode) const;
+
   template <class Token>
   auto async_create_credentials(std::chrono::seconds lifetime, Token&& token) const
   {
-    return detail::start_inventory(m_executor, create(m_owner, m_relay, m_project_endpoint, m_stop.get_token(), lifetime), std::forward<Token>(token));
+    return async_create_credentials(lifetime, turn_mode::automatic, std::forward<Token>(token));
+  }
+
+  template <class Token>
+  auto async_create_credentials(std::chrono::seconds lifetime, turn_mode mode, Token&& token) const
+  {
+    return detail::start_inventory(m_executor, create(m_owner, m_relay, m_project_endpoint, m_stop.get_token(), lifetime, mode), std::forward<Token>(token));
   }
 
  private:
-  static boost::asio::awaitable<turn_credentials> create(std::shared_ptr<detail::inventory_owner>, std::optional<turn_relay>, std::optional<std::string>, std::stop_token, std::chrono::seconds);
+  static boost::asio::awaitable<turn_credentials> create(std::shared_ptr<detail::inventory_owner>, std::optional<turn_relay>, std::optional<std::string>, std::stop_token, std::chrono::seconds, turn_mode);
   boost::asio::any_io_executor m_executor;
   std::shared_ptr<detail::inventory_owner> m_owner;
   std::optional<turn_relay> m_relay;

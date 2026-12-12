@@ -153,7 +153,7 @@ void turn_client::close() noexcept
   m_stop.request_stop();
 }
 
-asio::awaitable<turn_credentials> turn_client::create(std::shared_ptr<detail::inventory_owner> owner, std::optional<turn_relay> relay, std::optional<std::string> project, std::stop_token stop, std::chrono::seconds ttl)
+asio::awaitable<turn_credentials> turn_client::create(std::shared_ptr<detail::inventory_owner> owner, std::optional<turn_relay> relay, std::optional<std::string> project, std::stop_token stop, std::chrono::seconds ttl, turn_mode mode)
 {
   if (owner->m_stop.stop_requested() || stop.stop_requested()) throw system_error(asio::error::operation_aborted);
   require(ttl >= 1s && ttl <= 3600s);
@@ -165,10 +165,11 @@ asio::awaitable<turn_credentials> turn_client::create(std::shared_ptr<detail::in
     const auto host     = sni == params.end() ? address.host() : std::string((*sni).value);
     require(host.substr(0, host.find('.')) == *project);
   }
-  if (relay && project && owner->m_options.m_token) {
+  if (mode != turn_mode::engine && relay && project && owner->m_options.m_token) {
     auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     if (auto result = local(*owner->m_options.m_token, *project, *relay, ttl, now)) co_return *result;
   }
+  require(mode == turn_mode::automatic || mode == turn_mode::engine);
   auto executor = co_await asio::this_coro::executor;
   auto target   = co_await detail::inventory_target(owner, stop);
   auto io       = detail::inventory_http::make(executor, owner->m_stop.get_token(), stop);
@@ -179,8 +180,12 @@ asio::awaitable<turn_credentials> turn_client::create(std::shared_ptr<detail::in
 }
 turn_credentials turn_client::create_credentials(std::chrono::seconds ttl) const
 {
+  return create_credentials(ttl, turn_mode::automatic);
+}
+turn_credentials turn_client::create_credentials(std::chrono::seconds ttl, turn_mode mode) const
+{
   asio::io_context ctx;
-  auto result = asio::co_spawn(ctx, create(m_owner, m_relay, m_project_endpoint, m_stop.get_token(), ttl), asio::use_future);
+  auto result = asio::co_spawn(ctx, create(m_owner, m_relay, m_project_endpoint, m_stop.get_token(), ttl, mode), asio::use_future);
   ctx.run();
   return result.get();
 }
