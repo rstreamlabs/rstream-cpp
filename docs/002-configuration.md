@@ -62,10 +62,11 @@ Engine resolution checks the explicit environment overrides before the selected 
 
 ## TURN credentials
 
-`turn_client` uses the selected Engine and bearer or mTLS identity. With an eligible
-PAT, project endpoint and relay domain and realm, it derives credentials locally.
-Otherwise it requests short-lived credentials on the Engine. A selected CLI
-context can supply the relay coordinates. Pass an existing `inventory_client` to
+`turn_client` uses the selected Engine and bearer or mTLS identity. With the project
+endpoint, relay domain and realm, it can derive credentials locally from an
+expiring PAT that indicates `turn.relay.allocate`. Otherwise it asks the
+Engine for short-lived credentials. A selected CLI context can supply the
+relay coordinates. Pass an existing `inventory_client` to
 reuse its certificate discovery cache. `create_credentials(lifetime)` returns the
 ICE URLs and expiry interval. `async_create_credentials` accepts an Asio completion
 token. Managed TURN must be enabled for the deployment.
