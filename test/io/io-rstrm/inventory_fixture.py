@@ -1,5 +1,8 @@
 """Run the public C++ inventory client against isolated TLS authorities."""
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import ssl
@@ -7,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,6 +52,35 @@ def run(binary, certificate):
 
                 def log_message(self, *_):
                     pass
+
+                def do_POST(self):
+                    try:
+                        assert not discovery
+                        assert self.path == "/api/turn-server/credentials"
+                        assert bool(self.connection.getpeercert()) == certificate
+                        assert self.headers.get("Authorization") == (
+                            None if certificate else "Bearer device-only"
+                        )
+                        body = json.loads(
+                            self.rfile.read(int(self.headers["Content-Length"]))
+                        )
+                        assert body == {"ttlSeconds": 19}
+                        encoded = json.dumps(
+                            {
+                                "username": "issued",
+                                "credential": "proof",
+                                "urls": ["turn:relay.test:3478"],
+                                "ttl": 19,
+                            }
+                        ).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(encoded)))
+                        self.end_headers()
+                        self.wfile.write(encoded)
+                    except Exception as error:
+                        errors.append(str(error))
+                        self.send_error(500)
 
                 def do_GET(self):
                     try:
@@ -182,6 +215,35 @@ def run(binary, certificate):
         source = serve(True) if certificate else protected
         uri = f"tcp://localhost:{source.server_port}?ssl&ssl.cacert_file={quote(str(cert), safe='')}"
         env = {k: v for k, v in os.environ.items() if not k.startswith("RSTREAM_")}
+        if not certificate:
+            expires = int(time.time()) + 180
+            payload = (
+                base64.urlsafe_b64encode(
+                    json.dumps(
+                        {
+                            "type": "pat",
+                            "token_endpoint": "test",
+                            "permissions": ["turn.relay.allocate"],
+                            "exp": expires,
+                        }
+                    ).encode()
+                )
+                .rstrip(b"=")
+                .decode()
+            )
+            pat = f"e30.{payload}.fixture"
+            user = f"v1:{expires}:pat:localhost:test"
+            prk = hmac.digest(
+                b"realm.example.test", hashlib.sha256(pat.encode()).digest(), "sha256"
+            )
+            signing = hmac.digest(prk, b"turn-pat-v1" + bytes([1]), "sha256")
+            env.update(
+                RSTREAM_TEST_LOCAL_PAT=pat,
+                RSTREAM_TEST_TURN_USERNAME=user,
+                RSTREAM_TEST_TURN_PROOF=base64.b64encode(
+                    hmac.digest(signing, user.encode(), "sha256")
+                ).decode(),
+            )
         env["RSTREAM_ENGINE_ADDRESS"] = uri
         if certificate:
             env["RSTREAM_ENGINE_ADDRESS"] += (

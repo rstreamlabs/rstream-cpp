@@ -31,7 +31,7 @@ class inventory_http : public std::enable_shared_from_this<inventory_http> {
   void cancel();
   void arm(std::chrono::seconds duration);
   void disarm();
-  boost::asio::awaitable<void> open(io::address target, std::string path, std::optional<std::string> token, bool events);
+  boost::asio::awaitable<void> open(io::address target, std::string path, std::optional<std::string> token, bool events, std::optional<std::string> json_body = {});
   boost::asio::awaitable<std::string> chunk();
   boost::asio::awaitable<nlohmann::json> json(std::size_t limit);
   std::string header(boost::beast::http::field name) const;

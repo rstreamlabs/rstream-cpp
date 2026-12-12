@@ -158,14 +158,19 @@ void inventory_http::arm(std::chrono::seconds duration)
 }
 void inventory_http::disarm() { m_timer.cancel(); }
 
-asio::awaitable<void> inventory_http::open(io::address target, std::string path, std::optional<std::string> token, bool events)
+asio::awaitable<void> inventory_http::open(io::address target, std::string path, std::optional<std::string> token, bool events, std::optional<std::string> json_body)
 {
   check();
   try {
     auto endpoints = co_await m_resolver.async_resolve(target.m_url, asio::use_awaitable);
     check();
     co_await asio::async_connect(m_socket, endpoints, asio::use_awaitable);
-    http::request<http::empty_body> request(http::verb::get, path, 11);
+    http::request<http::string_body> request(json_body ? http::verb::post : http::verb::get, path, 11);
+    if (json_body) {
+      request.set(http::field::content_type, "application/json");
+      request.body() = std::move(*json_body);
+      request.prepare_payload();
+    }
     auto authority = peer_name(target);
     if (authority.find(':') != std::string::npos && authority.front() != '[') authority = "[" + authority + "]";
     if (target.m_url.port() != "443") authority += ":" + std::string(target.m_url.port());

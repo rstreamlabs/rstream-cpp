@@ -145,6 +145,7 @@ target_link_libraries(
   ${PROJECT_NAME}::core
   ${PROJECT_NAME}::io
   PRIVATE
+  ${SSL_LIBRARIES}
   Boost::url
   ${PROJECT_NAME}::${PROTOBUF_LIBRARY_COMPONENT})
 

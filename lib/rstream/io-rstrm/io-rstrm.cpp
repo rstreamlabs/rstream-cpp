@@ -22,6 +22,7 @@
 #include <rstream/io/detail/stream/url.hpp>
 
 #include "error.hpp"
+#include "turn.hpp"
 
 static const rstream::core::logger g_logger({"rstream", "io-rstrm", "common"});
 
@@ -464,6 +465,11 @@ struct config_context {
   std::string name;
   std::string api_url;
   std::string engine;
+  std::string project_endpoint;
+  std::string turn_domain;
+  std::string turn_realm;
+  boost::optional<int> turn_port;
+  boost::optional<int> turns_port;
   config_auth auth;
   config_transport transport;
 };
@@ -719,9 +725,14 @@ static bool parse_config_yaml(const std::string& content, config_file& cfg)
         continue;
       }
       config_context ctx;
-      ctx.name    = yaml_string(ctx_node["name"]);
-      ctx.api_url = yaml_string(ctx_node["apiUrl"]);
-      ctx.engine  = yaml_string(ctx_node["engine"]);
+      ctx.name             = yaml_string(ctx_node["name"]);
+      ctx.api_url          = yaml_string(ctx_node["apiUrl"]);
+      ctx.engine           = yaml_string(ctx_node["engine"]);
+      ctx.project_endpoint = yaml_string(ctx_node["projectEndpoint"]);
+      ctx.turn_domain      = yaml_string(ctx_node["turnDomain"]);
+      ctx.turn_realm       = yaml_string(ctx_node["turnRealm"]);
+      ctx.turn_port        = yaml_int(ctx_node["turnPort"]);
+      ctx.turns_port       = yaml_int(ctx_node["turnsPort"]);
       parse_auth(ctx_node, ctx.auth);
       parse_transport(ctx_node["transport"], ctx.transport);
       cfg.contexts.push_back(ctx);
@@ -1531,6 +1542,27 @@ boost::system::result<client_details> get_client_details(const config& config, c
   else {
     return token.error();
   }
+}
+
+turn_client_options turn_client_options::from_config(const config& settings)
+{
+  turn_client_options result{inventory_options::from_config(settings), {}, {}};
+  if (!getenv_trim("RSTREAM_ENGINE_ADDRESS").empty() || !getenv_trim("RSTREAM_ENGINE").empty()) return result;
+  auto cfg       = load_rstream_config(settings.m_config_path).value();
+  auto context   = getenv_trim("RSTREAM_CONTEXT");
+  auto selection = resolve_config_selection(cfg, getenv_trim("RSTREAM_API_URL"), context.empty() ? cfg.default_context : context).value();
+  auto ctx       = selection.context;
+  if (!ctx || ctx->turn_domain.empty() || ctx->turn_realm.empty()) return result;
+  auto host = result.m_engine.m_engine.host();
+  if (ctx->project_endpoint.empty() || host.substr(0, host.find('.')) != ctx->project_endpoint) return result;
+  auto port = [](boost::optional<int> value, int fallback) {
+    auto n = value.value_or(fallback);
+    if (n < 1 || n > 65535) throw boost::system::system_error(error::code::invalid_configuration);
+    return static_cast<std::uint16_t>(n);
+  };
+  result.m_project_endpoint = ctx->project_endpoint;
+  result.m_relay            = turn_relay{ctx->turn_domain, ctx->turn_realm, port(ctx->turn_port, 3478), port(ctx->turns_port, 5349)};
+  return result;
 }
 
 boost::system::result<std::string> get_rstream_engine_address()

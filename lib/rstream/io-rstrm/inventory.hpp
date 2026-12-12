@@ -103,6 +103,7 @@ class inventory_client {
   inventory_events events(inventory_filter filter = {}) const;
 
  private:
+  friend class turn_client;
   static boost::asio::awaitable<std::vector<listed_client>> read_clients(std::shared_ptr<detail::inventory_owner>, client_filter, std::optional<unsigned>);
   static boost::asio::awaitable<std::vector<listed_tunnel>> read_tunnels(std::shared_ptr<detail::inventory_owner>, tunnel_filter, std::optional<unsigned>);
   boost::asio::any_io_executor m_executor;
