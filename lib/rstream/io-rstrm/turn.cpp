@@ -46,13 +46,8 @@ std::string domain(std::string value)
   }
   return value;
 }
-nlohmann::json claims(const std::string& token)
+nlohmann::json decode_segment(std::string payload)
 {
-  const auto first = token.find('.');
-  if (first == std::string::npos) return {};
-  const auto end = token.find('.', first + 1);
-  if (end == std::string::npos || token.find('.', end + 1) != std::string::npos || end - first > 32769) return {};
-  auto payload = token.substr(first + 1, end - first - 1);
   std::replace(payload.begin(), payload.end(), '-', '+');
   std::replace(payload.begin(), payload.end(), '_', '/');
   if (payload.empty() || payload.size() % 4 == 1) return {};
@@ -62,6 +57,14 @@ nlohmann::json claims(const std::string& token)
   const auto count = EVP_DecodeBlock(decoded.data(), reinterpret_cast<const unsigned char*>(payload.data()), static_cast<int>(payload.size()));
   if (count < static_cast<int>(padding)) return {};
   return nlohmann::json::parse(decoded.begin(), decoded.begin() + count - static_cast<int>(padding), nullptr, false);
+}
+nlohmann::json claims(const std::string& token)
+{
+  const auto first = token.find('.');
+  if (first == std::string::npos) return {};
+  const auto end = token.find('.', first + 1);
+  if (end == std::string::npos || token.find('.', end + 1) != std::string::npos || end - first > 32769) return {};
+  return decode_segment(token.substr(first + 1, end - first - 1));
 }
 using digest = std::array<unsigned char, 32>;
 digest mac(const void* key, int key_length, const unsigned char* input, std::size_t length)
@@ -78,9 +81,16 @@ std::optional<turn_credentials> local(const std::string& token, const std::strin
   if (!doc.contains("exp") || !doc.at("exp").is_number_integer()) return {};
   const auto expires = doc.at("exp").get<std::int64_t>();
   require(expires > now);
-  if (!doc.contains("permissions")) return {};
-  const auto& rights = doc.at("permissions");
-  if (!rights.is_null() && (!rights.is_array() || std::find(rights.begin(), rights.end(), "turn.relay.allocate") == rights.end())) return {};
+  if (doc.contains("permissions")) {
+    const auto& rights = doc.at("permissions");
+    if (!rights.is_null() && (!rights.is_array() || std::find(rights.begin(), rights.end(), "turn.relay.allocate") == rights.end())) return {};
+  }
+  else {
+    const auto size = token.find('.');
+    if (size > 4096) return {};
+    const auto header = decode_segment(token.substr(0, size));
+    if (!header.contains("rstream_turn_relay_allocate") || header.at("rstream_turn_relay_allocate") != true) return {};
+  }
   std::string ref;
   for (const auto* name : {"token_endpoint", "tokendpoint"}) {
     if (doc.contains(name)) {

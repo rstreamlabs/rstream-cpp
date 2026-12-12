@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 
-def run(binary, certificate):
+def run(binary, certificate, *, allocation_hint=False):
     with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
         cert, key = Path(tmp, "cert.pem"), Path(tmp, "key.pem")
         subprocess.run(
@@ -217,21 +217,26 @@ def run(binary, certificate):
         env = {k: v for k, v in os.environ.items() if not k.startswith("RSTREAM_")}
         if not certificate:
             expires = int(time.time()) + 180
-            payload = (
-                base64.urlsafe_b64encode(
-                    json.dumps(
-                        {
-                            "type": "pat",
-                            "token_endpoint": "test",
-                            "permissions": ["turn.relay.allocate"],
-                            "exp": expires,
-                        }
-                    ).encode()
-                )
-                .rstrip(b"=")
-                .decode()
+
+            def encode(value):
+                encoded = base64.urlsafe_b64encode(json.dumps(value).encode())
+                return encoded.rstrip(b"=").decode()
+
+            claims = {"type": "pat", "token_endpoint": "test", "exp": expires}
+            hint = encode({"rstream_turn_relay_allocate": True})
+            if allocation_hint:
+                pat = f"{hint}.{encode(claims)}.fixture"
+            else:
+                grants = dict(claims, permissions=["turn.relay.allocate"])
+                pat = f"e30.{encode(grants)}.fixture"
+            denied = encode(dict(claims, permissions=[]))
+            misplaced = encode(dict(claims, turn_relay_allocate=True))
+            string_hint = encode({"rstream_turn_relay_allocate": "true"})
+            env.update(
+                RSTREAM_TEST_DENIED_PAT=f"{hint}.{denied}.fixture",
+                RSTREAM_TEST_MISPLACED_PAT=f"e30.{misplaced}.fixture",
+                RSTREAM_TEST_STRING_PAT=f"{string_hint}.{encode(claims)}.fixture",
             )
-            pat = f"e30.{payload}.fixture"
             user = f"v1:{expires}:pat:localhost:test"
             prk = hmac.digest(
                 b"realm.example.test", hashlib.sha256(pat.encode()).digest(), "sha256"
@@ -266,3 +271,4 @@ def run(binary, certificate):
 if __name__ == "__main__":
     for use_certificate in (False, True):
         run(sys.argv[1], use_certificate)
+    run(sys.argv[1], False, allocation_hint=True)

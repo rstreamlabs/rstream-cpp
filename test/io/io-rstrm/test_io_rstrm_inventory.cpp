@@ -119,6 +119,18 @@ int main()
       options.m_engine.m_token   = pat;
       options.m_project_endpoint = "localhost";
       options.m_relay            = rstrm::turn_relay{"turn.example.test", "realm.example.test"};
+      for (const auto* key : {"RSTREAM_TEST_DENIED_PAT", "RSTREAM_TEST_MISPLACED_PAT", "RSTREAM_TEST_STRING_PAT"}) {
+        auto invalid             = options;
+        invalid.m_engine.m_token = rstream::core::get_environment_variable(key);
+        rstrm::turn_client denied(ctx.get_executor(), std::move(invalid));
+        try {
+          denied.create_credentials(std::chrono::seconds(60), rstrm::turn_mode::local);
+          assert(false);
+        }
+        catch (const boost::system::system_error& error) {
+          assert(error.code() == rstrm::error::code::invalid_configuration);
+        }
+      }
       rstrm::turn_client local(ctx.get_executor(), std::move(options));
       auto derived = local.create_credentials(std::chrono::seconds(600));
       assert(local.create_credentials(std::chrono::seconds(600), rstrm::turn_mode::local).m_credential == derived.m_credential);
