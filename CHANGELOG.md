@@ -11,7 +11,6 @@
 ### Bug Fixes
 
 * read the TURN allocation hint from the signed PAT header ([25bc07f](https://github.com/rstreamlabs/rstream-cpp/commit/25bc07fc00c122346af3737fd153afb03fd4421b))
-* read the TURN allocation hint from the signed PAT header ([bb45576](https://github.com/rstreamlabs/rstream-cpp/commit/bb45576b1f674a3957f0fe769b08d4088ff33882))
 * **tls:** recognize transport EOF across plugin DLLs ([f71e5d8](https://github.com/rstreamlabs/rstream-cpp/commit/f71e5d81cf125e0a4bbc628c84406ad663f2cbc1))
 * **tunnel:** drain both stream directions after a clean FIN ([a2a84f8](https://github.com/rstreamlabs/rstream-cpp/commit/a2a84f8d0e570ef92c16841d1d5204102c831368))
 * **tunnel:** preserve the response after a TCP half-close ([d6f40ba](https://github.com/rstreamlabs/rstream-cpp/commit/d6f40ba3db9c01159a5b96b00cfbafeac3d2253e))
