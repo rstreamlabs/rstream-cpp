@@ -164,7 +164,7 @@ inventory_options inventory_options::from_config(const config& settings)
 }
 
 inventory_client::inventory_client(asio::any_io_executor executor, inventory_options options)
-    : m_executor(asio::make_strand(std::move(executor))),
+    : m_executor(asio::make_strand(executor)),
       m_owner(std::make_shared<detail::inventory_owner>(std::move(options)))
 {
 }

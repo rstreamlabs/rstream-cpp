@@ -21,6 +21,18 @@ class ReleaseWorkflowTest(unittest.TestCase):
             Path("release-please-config.json").read_text(encoding="utf-8")
         )
 
+    def test_build_and_reliability_share_static_analysis(self) -> None:
+        workflows = Path(".github/workflows")
+        for name in ("build.yml", "reliability.yml"):
+            with self.subTest(workflow=name):
+                workflow = (workflows / name).read_text(encoding="utf-8")
+                self.assertIn("uses: ./.github/workflows/static-analysis.yml", workflow)
+        analysis = (workflows / "static-analysis.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_call:", analysis)
+        self.assertIn("github.actor == vars.CI_ALLOWED_ACTOR", analysis)
+        self.assertIn("run-clang-tidy", analysis)
+        self.assertIn('-warnings-as-errors="*"', analysis)
+
     def test_publication_uses_approved_candidates(self) -> None:
         candidate, dispatch = self.workflow.split("  publish:\n", maxsplit=1)
         publication = self.publication
