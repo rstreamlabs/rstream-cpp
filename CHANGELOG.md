@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.16.1](https://github.com/rstreamlabs/rstream-cpp/compare/1.16.0...1.16.1) (2026-12-13)
+
+
+Version 1.16.0 was not published. Use 1.16.1 to list and watch clients and tunnels and to obtain TURN credentials.
+
+### Bug Fixes
+
+* pass executors directly to Asio strand creation ([cc87ef6](https://github.com/rstreamlabs/rstream-cpp/commit/cc87ef67f785e0548de9d79f3cd95307a2773af2))
+
 ## [1.16.0](https://github.com/rstreamlabs/rstream-cpp/compare/1.15.3...1.16.0) (2026-12-12)
 
 
