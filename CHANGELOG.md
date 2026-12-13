@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.16.1](https://github.com/rstreamlabs/rstream-cpp/compare/1.16.0...1.16.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* pass executors directly to Asio strand creation ([cc87ef6](https://github.com/rstreamlabs/rstream-cpp/commit/cc87ef67f785e0548de9d79f3cd95307a2773af2))
+* pass executors directly to Asio strand creation ([b09b016](https://github.com/rstreamlabs/rstream-cpp/commit/b09b01664229f97f168ed147cfee66254f13a1bf))
+
 ## [1.16.0](https://github.com/rstreamlabs/rstream-cpp/compare/1.15.3...1.16.0) (2026-12-12)
 
 
