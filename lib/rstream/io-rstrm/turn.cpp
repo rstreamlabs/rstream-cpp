@@ -142,7 +142,7 @@ void normalize(std::optional<turn_relay>& relay)
 }  // namespace
 
 turn_client::turn_client(asio::any_io_executor executor, turn_client_options options)
-    : m_executor(asio::make_strand(std::move(executor))),
+    : m_executor(asio::make_strand(executor)),
       m_owner(std::make_shared<detail::inventory_owner>(std::move(options.m_engine))),
       m_relay(std::move(options.m_relay)),
       m_project_endpoint(std::move(options.m_project_endpoint))
