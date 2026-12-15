@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.16.1](https://github.com/rstreamlabs/rstream-cpp/compare/1.16.0...1.16.1) (2026-12-13)
+
+
+Version 1.16.0 was not published. Use 1.16.1 to list and watch clients and tunnels and to obtain TURN credentials.
+
+### Bug Fixes
+
+* pass executors directly to Asio strand creation ([cc87ef6](https://github.com/rstreamlabs/rstream-cpp/commit/cc87ef67f785e0548de9d79f3cd95307a2773af2))
+
+## [1.16.0](https://github.com/rstreamlabs/rstream-cpp/compare/1.15.3...1.16.0) (2026-12-12)
+
+
+### Features
+
+* watch Engine inventory and obtain TURN credentials in native clients ([#80](https://github.com/rstreamlabs/rstream-cpp/issues/80)) ([2e18bdb](https://github.com/rstreamlabs/rstream-cpp/commit/2e18bdb21ad05535927b2799b080470259077fc6))
+
+
+### Bug Fixes
+
+* read the TURN allocation hint from the signed PAT header ([25bc07f](https://github.com/rstreamlabs/rstream-cpp/commit/25bc07fc00c122346af3737fd153afb03fd4421b))
+* **tls:** recognize transport EOF across plugin DLLs ([f71e5d8](https://github.com/rstreamlabs/rstream-cpp/commit/f71e5d81cf125e0a4bbc628c84406ad663f2cbc1))
+* **tunnel:** drain both stream directions after a clean FIN ([a2a84f8](https://github.com/rstreamlabs/rstream-cpp/commit/a2a84f8d0e570ef92c16841d1d5204102c831368))
+* **tunnel:** preserve the response after a TCP half-close ([d6f40ba](https://github.com/rstreamlabs/rstream-cpp/commit/d6f40ba3db9c01159a5b96b00cfbafeac3d2253e))
+
 ## [1.15.3](https://github.com/rstreamlabs/rstream-cpp/compare/1.15.2...1.15.3) (2026-11-19)
 
 

@@ -80,9 +80,10 @@ run-clang-tidy \
   '^.*/rstream-cpp/(lib|bin|plugin)/.*\.cpp$'
 ```
 
-Use the LLVM installation selected by the `Reliability` workflow when the
-system `run-clang-tidy` does not match the compiler used to produce
-`compile_commands.json`.
+The `Build` and `Reliability` workflows run the same static analysis on macOS.
+If the system `run-clang-tidy` does not match the compiler used to produce
+`compile_commands.json`, use the LLVM installation from the
+[static analysis workflow](../.github/workflows/static-analysis.yml).
 
 ### Engine runtime
 

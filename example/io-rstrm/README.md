@@ -42,6 +42,8 @@ For a different example, replace those targets with its target below.
 | ---------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | `rstream-example-beast-local`      | [beast-local.cpp](beast-local.cpp)                           | Ordinary Boost.Asio/Beast local listener, with no SDK dependency.                                                    |
 | `rstream-example-beast-tunnel`     | [beast-tunnel.cpp](beast-tunnel.cpp)                         | The rstream listener using exactly the same [templated HTTP handler](http-handler.hpp).                              |
+| `rstream-example-api-list-inventory` | [api-list-inventory.cpp](api-list-inventory.cpp) | List online clients and tunnels using the Engine identity. |
+| `rstream-example-api-watch-tunnels` | [api-watch-tunnels.cpp](api-watch-tunnels.cpp) | Follow complete snapshots of online tunnels until interrupted. |
 | `rstream-example-http-server`      | [http-server.cpp](http-server.cpp)                           | Direct client/tunnel/socket with a Beast HTTP/1.1 handler and public HTTPS endpoint.                                 |
 | `rstream-example-tls-http-server`  | [tls-http-server.cpp](tls-http-server.cpp)                   | Application-owned TLS handshake. Pass certificate, key and the requested hostname as shown in the [TLS guide](../../docs/beast/000-tls.md). |
 | `rstream-example-websocket-server` | [websocket-server.cpp](websocket-server.cpp)                 | Beast upgrade, bounded messages and explicit socket close using the optional Beast adapter.                          |

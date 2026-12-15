@@ -103,32 +103,7 @@ jobs:
   static-analysis:
     name: Static analysis
     if: ${{ github.actor == vars.CI_ALLOWED_ACTOR }}
-    runs-on: macos-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install native dependencies
-        run: brew install boost libmaxminddb llvm ninja nlohmann-json openssl@3 protobuf spdlog yaml-cpp
-      - name: Configure
-        run: cmake --preset quality
-      - name: Build
-        run: cmake --build --preset quality
-      - name: Analyze product sources
-        run: |
-          set -euo pipefail
-          sdkroot=$(xcrun --show-sdk-path)
-          "$(brew --prefix llvm)/bin/run-clang-tidy" \
-            -clang-tidy-binary "$(brew --prefix llvm)/bin/clang-tidy" \
-            -p out/build/quality \
-            -j "$(sysctl -n hw.logicalcpu)" \
-            -quiet \
-            -hide-progress \
-            -warnings-as-errors="*" \
-            -extra-arg=-isysroot \
-            -extra-arg="${sdkroot}" \
-            '^.*/rstream-cpp/(lib|bin|plugin)/.*\.cpp$'
+    uses: ./.github/workflows/static-analysis.yml
   stress:
     name: Deterministic stress tests
     if: ${{ github.actor == vars.CI_ALLOWED_ACTOR }}

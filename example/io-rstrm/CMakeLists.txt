@@ -2,7 +2,7 @@
 
 add_subdirectory(client)
 
-foreach(example IN ITEMS http-server beast-tunnel acceptor-http-server tls-http-server websocket-server private-echo callback future coroutine)
+foreach(example IN ITEMS api-list-inventory api-watch-tunnels http-server beast-tunnel acceptor-http-server tls-http-server websocket-server private-echo callback future coroutine)
   add_executable(${PROJECT_NAME}-example-${example} ${example}.cpp)
   target_link_libraries(${PROJECT_NAME}-example-${example} PRIVATE ${PROJECT_NAME}::${PROJECT_NAME})
   rstream_enable_runtime_plugins(${PROJECT_NAME}-example-${example} ${PROJECT_NAME}-plugin-io-generic ${PROJECT_NAME}-plugin-io-rstrm)
@@ -34,6 +34,7 @@ if(ENABLE_TESTING)
       $<TARGET_FILE:${PROJECT_NAME}-example-beast-local>)
   rstream_configure_test(${PROJECT_NAME}-test-io-rstrm-examples)
   set_property(GLOBAL APPEND PROPERTY RSTREAM_TEST_TARGETS
+    ${PROJECT_NAME}-example-api-list-inventory ${PROJECT_NAME}-example-api-watch-tunnels
     ${PROJECT_NAME}-example-callback ${PROJECT_NAME}-example-future
     ${PROJECT_NAME}-example-coroutine
     ${PROJECT_NAME}-example-private-echo ${PROJECT_NAME}-example-http-server
