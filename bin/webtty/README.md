@@ -52,9 +52,17 @@ having to cancel the reader.
 
 ## Session protocols
 
-The native E2E suite uses AES-256-GCM for terminal data, X25519 HPKE to wrap
-session keys and P-256 ECDSA for endpoint proofs. Use the shared Go,
-JavaScript and C++ vectors when changing negotiation or proof handling.
+The [endpoint identity](../../docs/013-webtty.md#end-to-end-encryption)
+selects the key envelope and AES-256-GCM nonce format. Keep each pair
+together in the proof transcript, the grant and the encrypted stream.
+The native provider uses the X-Wing HPKE variant that rejects
+non-contributory inputs (KEM identifier `0x647a`). Its static library
+exchanges borrowed byte buffers with C++. The caller owns every buffer.
+
+Use the shared Go, JavaScript and C++ vectors when changing suite
+selection, key histories or proof handling. Run the native WebTTY tests
+and the direct runtime matrix with matching client and server builds.
+
 A direct native server handles its own session. Managed attach and control
 are coordinated by the Engine.
 

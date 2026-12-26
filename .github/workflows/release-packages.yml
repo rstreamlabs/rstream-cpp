@@ -227,6 +227,8 @@ jobs:
             exit 1
           fi
       - name: Build and export packages
+        env:
+          RSTREAM_INSTALL_RUST_TARGET: "1"
         shell: bash
         run: |
           set -euo pipefail
@@ -357,6 +359,8 @@ jobs:
             exit 1
           fi
       - name: Build and export packages
+        env:
+          RSTREAM_INSTALL_RUST_TARGET: "1"
         run: ./build-conan-cross.sh
       - name: Pack immutable candidate
         shell: bash

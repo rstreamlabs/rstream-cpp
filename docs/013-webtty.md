@@ -51,6 +51,27 @@ Go implementation for WebTransport. Network or Engine admission controls
 who can reach the server. WebTTY endpoint trust controls who can exchange
 terminal content.
 
+## End-to-end encryption
+
+Choose an endpoint identity on each host and exchange the public
+identities over a trusted channel. Keep each private file on its owner’s
+host. Use `--identity-file` to load a single identity or a versioned
+WebTTY keyring. The current generation must be valid at load time.
+
+| Server encryption key | Session key protection | Terminal data |
+| --- | --- | --- |
+| X-Wing | Hybrid HPKE with X25519 and ML-KEM-768 | AES-256-GCM |
+| X25519 | Classical HPKE | AES-256-GCM |
+| P-256 | ECDH and HKDF-SHA-256 | AES-256-GCM with a nonce prefix |
+
+All recipients of a session key must support the same envelope format.
+These identities use ECDSA P-256 for endpoint authentication. Selecting
+X-Wing changes how the session key reaches its recipients. The P-256
+format allows interoperability with restricted peers and does not
+establish FIPS validation of the native executable.
+
+## Client and server configuration
+
 | Role | Reference |
 | --- | --- |
 | Server | [Listener, authorization and execution account](../bin/webtty/bin/server/README.md). |

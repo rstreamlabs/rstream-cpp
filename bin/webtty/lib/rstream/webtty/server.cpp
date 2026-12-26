@@ -197,7 +197,7 @@ void to_proto(rstream::webtty::protobuf::EndpointIdentity& dst, const endpoint_i
   dst.set_signature_suite(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
   dst.set_encryption_key_id(string_from_bytes(src.m_encryption_key_id));
   dst.set_encryption_public_key(string_from_bytes(src.m_encryption_public_key));
-  dst.set_key_envelope_suite(rstream::webtty::protobuf::KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_AES_256_GCM);
+  dst.set_key_envelope_suite(static_cast<rstream::webtty::protobuf::KeyEnvelopeSuite>(src.m_key_envelope_suite));
 }
 
 void to_proto(rstream::webtty::protobuf::PayloadCrypto& dst, const payload_crypto_metadata& src)
@@ -1731,8 +1731,8 @@ void server::impl::session::do_send_server_hello()
   transcript.m_server_encryption_key_id = public_identity.m_encryption_key_id;
   transcript.m_server_nonce             = m_server_nonce;
   transcript.m_auth_requirement         = m_settings.m_require_client_proof ? auth_requirement::client_proof : auth_requirement::none;
-  transcript.m_payload_suites           = {payload_cipher_suite::aes_256_gcm};
-  transcript.m_key_envelope_suites      = {key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm};
+  transcript.m_payload_suites           = {payload_suite_for(public_identity.m_key_envelope_suite)};
+  transcript.m_key_envelope_suites      = {public_identity.m_key_envelope_suite};
   transcript.m_signature_suites         = {signature_suite::ecdsa_p256_sha256};
   byte_vector transcript_hash;
   byte_vector signature;
@@ -1747,8 +1747,8 @@ void server::impl::session::do_send_server_hello()
   hello->set_protocol_version(rstream::webtty::protobuf::PROTOCOL_VERSION_WEBTTY_1);
   hello->set_session_nonce(string_from_bytes(m_server_nonce));
   to_proto(*hello->mutable_server_identity(), public_identity);
-  hello->add_payload_suites(rstream::webtty::protobuf::PAYLOAD_CIPHER_SUITE_AES_256_GCM);
-  hello->add_key_envelope_suites(rstream::webtty::protobuf::KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_AES_256_GCM);
+  hello->add_payload_suites(static_cast<rstream::webtty::protobuf::PayloadCipherSuite>(transcript.m_payload_suites.front()));
+  hello->add_key_envelope_suites(static_cast<rstream::webtty::protobuf::KeyEnvelopeSuite>(public_identity.m_key_envelope_suite));
   hello->add_signature_suites(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
   hello->set_auth_requirement(m_settings.m_require_client_proof ? rstream::webtty::protobuf::AUTH_REQUIREMENT_CLIENT_PROOF : rstream::webtty::protobuf::AUTH_REQUIREMENT_NONE);
   if (!m_settings.m_workspace_id.empty()) {
@@ -2339,8 +2339,11 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
   transcript.m_server_encryption_key_id = server_public.m_encryption_key_id;
   transcript.m_server_nonce             = m_server_nonce;
   transcript.m_auth_requirement         = auth_requirement::client_proof;
-  transcript.m_payload_suite            = payload_cipher_suite::aes_256_gcm;
-  transcript.m_key_envelope_suite       = key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm;
+  transcript.m_payload_suite            = payload_suite_for(server_public.m_key_envelope_suite);
+  transcript.m_key_envelope_suite       = server_public.m_key_envelope_suite;
+  if (open.has_session_key_grant() && (static_cast<key_envelope_suite>(grant.key_envelope_suite()) != transcript.m_key_envelope_suite || static_cast<payload_cipher_suite>(grant.payload_suite()) != transcript.m_payload_suite)) {
+    return error::code::client_proof_invalid;
+  }
   if (!hash_proto_message(transcript.m_session_key_grant_hash, grant)) {
     m_logger->debug("WebTTY client proof rejected: failed to hash session key grant");
     return error::code::protocol_error;

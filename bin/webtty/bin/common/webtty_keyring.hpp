@@ -1,0 +1,271 @@
+// See LICENSE file in the project root for license information.
+
+#pragma once
+
+#include <map>
+#include <set>
+
+#include <nlohmann/json.hpp>
+
+#include <rstream/webtty/crypto_policy.hpp>
+
+#include "webtty_encoding.hpp"
+
+namespace rstream {
+namespace webtty {
+namespace cli {
+
+constexpr std::size_t max_identity_size = 4 * 1024 * 1024;
+
+inline nlohmann::json parse_identity_document(const std::string& raw)
+{
+  if (raw.empty() || raw.size() > max_identity_size) {
+    throw std::runtime_error("invalid WebTTY identity size");
+  }
+  std::vector<std::set<std::string>> fields;
+  using event = nlohmann::json::parse_event_t;
+  return nlohmann::json::parse(raw, [&](int depth, event kind, const nlohmann::json& parsed) {
+    if (depth > 12) {
+      throw std::runtime_error("invalid WebTTY identity depth");
+    }
+    if (kind == event::object_start) {
+      fields.emplace_back();
+    }
+    if (kind == event::key && !fields.back().insert(parsed.get<std::string>()).second) {
+      throw std::runtime_error("duplicate WebTTY identity field");
+    }
+    if (kind == event::object_end) {
+      fields.pop_back();
+    }
+    return true;
+  });
+}
+
+namespace keyring_detail {
+
+inline void require(bool valid)
+{
+  if (!valid) {
+    throw std::runtime_error("invalid WebTTY identity history");
+  }
+}
+
+inline void fields(const nlohmann::json& value, std::initializer_list<std::string> allowed)
+{
+  require(value.is_object());
+  for (auto it = value.begin(); it != value.end(); ++it) {
+    require(std::find(allowed.begin(), allowed.end(), it.key()) != allowed.end());
+  }
+}
+
+inline std::uint64_t number(const nlohmann::json& obj, const char* field, std::uint64_t maximum)
+{
+  const auto& value = obj.at(field);
+  require(value.is_number_unsigned() && value.get<std::uint64_t>() <= maximum);
+  return value.get<std::uint64_t>();
+}
+
+inline byte_vector bytes(const nlohmann::json& obj, const char* field, std::size_t size = 0)
+{
+  const auto raw = obj.at(field).get<std::string>();
+  require(raw == trim_copy(raw));
+  return base64url_decode(raw, size, "WebTTY keyring material");
+}
+
+inline void timestamp(byte_vector& out, std::uint64_t value)
+{
+  append_uint32_be(out, static_cast<std::uint32_t>(value >> 32));
+  append_uint32_be(out, static_cast<std::uint32_t>(value));
+}
+
+inline void verify(const std::string& purpose, const byte_vector& digest, const byte_vector& public_key, const byte_vector& signature)
+{
+  byte_vector message;
+  append_length_prefixed(message, "rstream-identity-" + purpose + "-v2");
+  append_length_prefixed(message, digest);
+  std::error_code ec;
+  verify_p256_der_signature(public_key, message, signature, ec);
+  require(!ec);
+}
+
+struct generation {
+  std::uint64_t m_from  = 0;
+  std::uint64_t m_until = 0;
+  byte_vector m_digest;
+  std::map<key_envelope_suite, e2e_identity> m_encryption;
+  signing_identity m_signing;
+};
+
+struct verifier {
+  std::set<byte_vector> m_seen;
+  bool m_private;
+  std::string m_usage;
+  byte_vector m_id;
+
+  void read_keys(generation& g, byte_vector& out, const nlohmann::json& keys, bool signing, bool secrets)
+  {
+    require(keys.is_array() && keys.size() <= (signing ? 1u : 3u));
+    append_uint32_be(out, static_cast<std::uint32_t>(keys.size()));
+    for (const auto& k : keys) {
+      fields(k, {"algorithm", "id", "public", "private"});
+      const auto code = static_cast<std::uint32_t>(number(k, "algorithm", 0xffffffff));
+      const auto id   = bytes(k, "id", signing ? 32 : 16);
+      const auto pub  = bytes(k, "public");
+      require(m_seen.insert(id).second && k.contains("private") == secrets);
+      const auto secret = secrets ? bytes(k, "private") : byte_vector{};
+      append_uint32_be(out, code);
+      append_length_prefixed(out, id);
+      append_length_prefixed(out, pub);
+      byte_vector computed;
+      std::error_code ec;
+      if (signing) {
+        require(code == static_cast<std::uint32_t>(signature_suite::ecdsa_p256_sha256));
+        signing_key_id(computed, pub, ec);
+        require(!ec && id == computed);
+        if (secrets) {
+          signing_identity normalized;
+          signing_identity_from_private_key(normalized, secret, ec);
+          require(!ec && normalized.m_public_key == pub);
+        }
+        g.m_signing = {id, pub, secret};
+      }
+      else {
+        const auto suite = static_cast<key_envelope_suite>(code);
+        require(valid_encryption_public_key(suite, pub));
+        e2e_key_id(computed, pub, ec);
+        require(!ec && id == computed);
+        if (secrets) {
+          e2e_identity normalized;
+          e2e_identity_from_private_key(normalized, secret, suite, ec);
+          require(!ec && normalized.m_public_key == pub);
+        }
+        require(g.m_encryption.emplace(suite, e2e_identity{id, pub, secret, suite}).second);
+      }
+    }
+  }
+
+  generation read(const nlohmann::json& value, const std::vector<generation>& history, bool last)
+  {
+    fields(value, {"generation", "not_before", "not_after", "revoked", "encryption", "signing", "proof", "authorization"});
+    const auto index = number(value, "generation", 128);
+    require(index == history.size() + 1);
+    generation g;
+    g.m_from           = number(value, "not_before", 253402300799);
+    g.m_until          = number(value, "not_after", 253402300799);
+    const auto revoked = value.at("revoked").get<bool>();
+    require(g.m_from != 0 && (revoked ? last && !history.empty() && g.m_until == 0 : g.m_from < g.m_until));
+    byte_vector out;
+    append_length_prefixed(out, std::string("rstream-identity-generation-v2"));
+    append_length_prefixed(out, m_usage);
+    append_length_prefixed(out, m_id);
+    append_length_prefixed(out, history.empty() ? byte_vector{} : history.back().m_digest);
+    append_uint32_be(out, static_cast<std::uint32_t>(index));
+    timestamp(out, g.m_from);
+    timestamp(out, g.m_until);
+    out.push_back(revoked ? 1 : 0);
+    read_keys(g, out, value.at("encryption"), false, m_private);
+    read_keys(g, out, value.at("signing"), true, m_private && last);
+    g.m_digest.resize(SHA256_DIGEST_LENGTH);
+    SHA256(out.data(), out.size(), g.m_digest.data());
+    if (history.empty()) {
+      require(!value.contains("authorization") && g.m_signing.m_key_id == m_id);
+    }
+    else {
+      const auto& previous = history.back();
+      require(g.m_from >= previous.m_from && g.m_from < previous.m_until);
+      verify("transition", g.m_digest, previous.m_signing.m_public_key, bytes(value, "authorization"));
+    }
+    if (revoked) {
+      require(g.m_encryption.empty() && g.m_signing.m_key_id.empty() && !value.contains("proof"));
+    }
+    else {
+      require(!g.m_encryption.empty() && !g.m_signing.m_key_id.empty());
+      verify("possession", g.m_digest, g.m_signing.m_public_key, bytes(value, "proof"));
+    }
+    return g;
+  }
+};
+
+}  // namespace keyring_detail
+
+class identity_keyring {
+ public:
+  static identity_keyring parse(const nlohmann::json& doc, bool secrets)
+  {
+    using namespace keyring_detail;
+    fields(doc, {"version", "usage", "id", "history"});
+    const auto& history = doc.at("history");
+    require(number(doc, "version", 2) == 2 && history.is_array() && !history.empty() && history.size() <= 128);
+    auto usage = doc.at("usage").get<std::string>();
+    require(usage == "webtty" || usage == "workspace-device" || usage == "workspace-service" || usage == "workspace");
+    verifier check{{}, secrets, usage, bytes(doc, "id", 32)};
+    identity_keyring result;
+    result.m_usage   = usage;
+    result.m_private = secrets;
+    result.m_history.reserve(history.size());
+    for (const auto& entry : history) {
+      result.m_history.push_back(check.read(entry, result.m_history, result.m_history.size() + 1 == history.size()));
+    }
+    return result;
+  }
+
+  bool active(std::uint64_t at) const
+  {
+    const auto& g = m_history.back();
+    return at >= g.m_from && at < g.m_until;
+  }
+
+  bool extends(const identity_keyring& previous, std::uint64_t at) const
+  {
+    const auto& head = m_history.back();
+    return m_history.size() > previous.m_history.size() && m_history[previous.m_history.size() - 1].m_digest == previous.m_history.back().m_digest && head.m_from <= at && (head.m_until == 0 || active(at));
+  }
+
+  std::string fingerprint() const
+  {
+    return base64url_encode(m_history.back().m_digest);
+  }
+
+  endpoint_identity endpoint(std::uint64_t at, const std::vector<crypto_policy>& policies = {}) const
+  {
+    if (!m_private || m_usage != "webtty" || !active(at)) {
+      throw std::runtime_error("no active private WebTTY endpoint identity");
+    }
+    const auto& g = m_history.back();
+    std::vector<crypto_suite_id> available;
+    for (const auto& suite : crypto_suites()) {
+      if (g.m_encryption.count(suite.m_envelope)) {
+        available.push_back(suite.m_id);
+      }
+    }
+    std::error_code ec;
+    auto selected = select_crypto_suite(available, available, policies, ec);
+    if (!selected || ec) {
+      throw std::runtime_error("no matching WebTTY keyring suite");
+    }
+    return {g.m_encryption.at(selected->m_envelope), g.m_signing};
+  }
+
+  e2e_identity archive_recipient(key_envelope_suite suite, const byte_vector& id) const
+  {
+    if (m_private) {
+      for (const auto& g : m_history) {
+        auto it = g.m_encryption.find(suite);
+        if (it != g.m_encryption.end() && it->second.m_key_id == id) {
+          return it->second;
+        }
+      }
+    }
+    throw std::runtime_error("missing historical WebTTY recipient");
+  }
+
+ private:
+  identity_keyring() = default;
+  std::string m_usage;
+  bool m_private = false;
+  std::vector<keyring_detail::generation> m_history;
+};
+
+}  // namespace cli
+}  // namespace webtty
+}  // namespace rstream

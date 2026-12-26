@@ -1012,6 +1012,10 @@ void client::impl::do_send_open(const boost::optional<rstream::webtty::protobuf:
       on_error(error_code);
       return;
     }
+    if (m_settings.m_expected_server_identity && (grant.m_key_envelope_suite != m_settings.m_expected_server_identity->m_key_envelope_suite || grant.m_payload_suite != payload_suite_for(grant.m_key_envelope_suite))) {
+      on_error(error::code::server_endpoint_identity_mismatch);
+      return;
+    }
     open->add_capabilities(rstream::webtty::protobuf::OPEN_CAPABILITY_ENCRYPTED_PAYLOAD);
     open->add_capabilities(rstream::webtty::protobuf::OPEN_CAPABILITY_SESSION_CRYPTO);
     to_proto(*open->mutable_session_key_grant(), grant);
@@ -1518,6 +1522,16 @@ std::error_code client::impl::verify_server_hello(const rstream::webtty::protobu
     return error::code::server_proof_invalid;
   }
   const auto& actual = hello.server_identity();
+  if (hello.protocol_version() != protobuf::PROTOCOL_VERSION_WEBTTY_1 || hello.session_nonce().size() != 32
+      || hello.payload_suites_size() != 1 || static_cast<payload_cipher_suite>(hello.payload_suites(0)) != payload_suite_for(expected.m_key_envelope_suite)
+      || hello.key_envelope_suites_size() != 1 || hello.key_envelope_suites(0) != actual.key_envelope_suite()
+      || static_cast<key_envelope_suite>(actual.key_envelope_suite()) != expected.m_key_envelope_suite
+      || hello.signature_suites_size() != 1 || hello.signature_suites(0) != protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256
+      || actual.signature_suite() != hello.signature_suites(0) || hello.server_proof().signature_suite() != actual.signature_suite()
+      || hello.server_proof().signing_key_id() != actual.signing_key_id()
+      || (hello.auth_requirement() != protobuf::AUTH_REQUIREMENT_NONE && hello.auth_requirement() != protobuf::AUTH_REQUIREMENT_CLIENT_PROOF)) {
+    return error::code::server_proof_invalid;
+  }
   if (bytes_from_string(actual.encryption_key_id()) != expected.m_encryption_key_id || bytes_from_string(actual.encryption_public_key()) != expected.m_encryption_public_key || bytes_from_string(actual.signing_key_id()) != expected.m_signing_key_id || bytes_from_string(actual.signing_public_key()) != expected.m_signing_public_key) {
     return error::code::server_endpoint_identity_mismatch;
   }
@@ -1580,8 +1594,8 @@ std::error_code client::impl::add_client_proof(rstream::webtty::protobuf::Open& 
   transcript.m_server_encryption_key_id = bytes_from_string(hello.server_identity().encryption_key_id());
   transcript.m_server_nonce             = bytes_from_string(hello.session_nonce());
   transcript.m_auth_requirement         = auth_requirement::client_proof;
-  transcript.m_payload_suite            = payload_cipher_suite::aes_256_gcm;
-  transcript.m_key_envelope_suite       = key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm;
+  transcript.m_payload_suite            = static_cast<payload_cipher_suite>(hello.payload_suites(0));
+  transcript.m_key_envelope_suite       = static_cast<key_envelope_suite>(hello.server_identity().key_envelope_suite());
   if (open.has_session_key_grant()) {
     if (!hash_proto_message(transcript.m_session_key_grant_hash, open.session_key_grant())) {
       return error::code::protocol_error;

@@ -390,7 +390,7 @@ function windows_package_outdir {
 }
 
 function cmd_build {
-  echo "conan create $(call_os conan_options) --build=$(package_name) --build=missing -o rstream/*:build_channel=$(resolve_channel) -o rstream/*:build_os=${OS} -o rstream/*:build_arch=${ARCH} $(patched_conan_conf) $(patched_test_conan_conf) ${SRC_PATH}"
+  echo "bash ${SRC_PATH}/conan/webtty-rust-target.sh ${OS} ${ARCH} ${LIBC:-native} conan create $(call_os conan_options) --build=$(package_name) --build=missing -o rstream/*:build_channel=$(resolve_channel) -o rstream/*:build_os=${OS} -o rstream/*:build_arch=${ARCH} $(patched_conan_conf) $(patched_test_conan_conf) ${SRC_PATH}"
 }
 
 function linux_cmd_build {

@@ -101,6 +101,7 @@ target_link_libraries(
   ${PROJECT_NAME}::core
   ${PROJECT_NAME}::io
   PRIVATE
+  rstream-webtty-crypto
   ${SSL_LIBRARIES}
   protobuf::libprotobuf)
 

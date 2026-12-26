@@ -117,6 +117,8 @@ std::uint32_t payload_suite_code(payload_cipher_suite suite, std::error_code& er
   switch (suite) {
     case payload_cipher_suite::aes_256_gcm:
       return 1;
+    case payload_cipher_suite::aes_256_gcm_random_nonce:
+      return 3;
     case payload_cipher_suite::chacha20_poly1305:
       return 2;
     default:
@@ -130,8 +132,12 @@ std::uint32_t key_envelope_suite_code(key_envelope_suite suite, std::error_code&
   switch (suite) {
     case key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm:
       return 1;
+    case key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce:
+      return 3;
     case key_envelope_suite::hpke_x25519_hkdf_sha256_chacha20_poly1305:
       return 2;
+    case key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm:
+      return 4;
     default:
       error_code = error::code::crypto_error;
       return 0;
@@ -279,6 +285,20 @@ byte_vector marshal_private_key_der(EVP_PKEY* key, std::error_code& error_code)
   return out;
 }
 
+bool is_p256(EVP_PKEY* key)
+{
+  if (EVP_PKEY_id(key) != EVP_PKEY_EC) {
+    return false;
+  }
+#if defined(LIBRESSL_VERSION_NUMBER)
+  const auto* ec = EVP_PKEY_get0_EC_KEY(key);
+  return ec && EC_GROUP_get_curve_name(EC_KEY_get0_group(ec)) == NID_X9_62_prime256v1;
+#else
+  char name[80] = {};
+  return EVP_PKEY_get_group_name(key, name, sizeof(name), nullptr) == 1 && OBJ_txt2nid(name) == NID_X9_62_prime256v1;
+#endif
+}
+
 evp_pkey_ptr parse_private_key_der(const byte_vector& der, std::error_code& error_code)
 {
   if (der.empty()) {
@@ -295,7 +315,7 @@ evp_pkey_ptr parse_private_key_der(const byte_vector& der, std::error_code& erro
     return nullptr;
   }
   evp_pkey_ptr key(raw);
-  if (EVP_PKEY_id(key.get()) != EVP_PKEY_EC) {
+  if (!is_p256(key.get())) {
     error_code = error::code::crypto_error;
     return nullptr;
   }
@@ -318,7 +338,7 @@ evp_pkey_ptr parse_public_key_der(const byte_vector& der, std::error_code& error
     return nullptr;
   }
   evp_pkey_ptr key(raw);
-  if (EVP_PKEY_id(key.get()) != EVP_PKEY_EC) {
+  if (!is_p256(key.get())) {
     error_code = error::code::crypto_error;
     return nullptr;
   }
@@ -459,8 +479,13 @@ void hash_webtty_server_proof_transcript(byte_vector& dst, const server_proof_tr
 
 void generate_endpoint_identity(endpoint_identity& dst, std::error_code& error_code)
 {
+  generate_endpoint_identity(dst, key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
+}
+
+void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, std::error_code& error_code)
+{
   error_code.clear();
-  generate_e2e_identity(dst.m_encryption, error_code);
+  generate_e2e_identity(dst.m_encryption, suite, error_code);
   if (error_code) {
     return;
   }
@@ -508,6 +533,7 @@ void signing_key_id(byte_vector& dst, const byte_vector& public_key, std::error_
 endpoint_identity_public public_endpoint_identity(const endpoint_identity& identity)
 {
   endpoint_identity_public out;
+  out.m_key_envelope_suite    = identity.m_encryption.m_key_envelope_suite;
   out.m_encryption_key_id     = identity.m_encryption.m_key_id;
   out.m_encryption_public_key = identity.m_encryption.m_public_key;
   out.m_signing_key_id        = identity.m_signing.m_key_id;
@@ -533,18 +559,22 @@ void sign_webtty_server_proof_transcript(byte_vector& transcript_hash, byte_vect
   sign_digest(signature, identity, transcript_hash, error_code);
 }
 
-void verify_p256_sha256_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
+void verify_p256_der_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
 {
   error_code.clear();
-  unsigned char digest[SHA256_DIGEST_LENGTH] = {};
-  SHA256(data_ptr(message), message.size(), digest);
-  auto hash = byte_vector(digest, digest + SHA256_DIGEST_LENGTH);
+  byte_vector hash(SHA256_DIGEST_LENGTH);
+  SHA256(data_ptr(message), message.size(), hash.data());
   verify_digest_signature(public_key, hash, signature, error_code);
+}
+
+void verify_p256_sha256_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
+{
+  verify_p256_der_signature(public_key, message, signature, error_code);
   if (error_code && signature.size() == 64) {
     auto der = p256_p1363_signature_to_der(signature);
     if (!der.empty()) {
       error_code.clear();
-      verify_digest_signature(public_key, hash, der, error_code);
+      verify_p256_der_signature(public_key, message, der, error_code);
     }
   }
 }

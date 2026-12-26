@@ -419,6 +419,8 @@ int run(int argc, char** argv)
   if (!known_server_resolution.m_recipients.empty()) {
     rstream::webtty::e2e_payload_crypto_config crypto_config;
     crypto_config.m_recipients = known_server_resolution.m_recipients;
+    crypto_config.m_key_envelope_suite = rstream::webtty::cli::suite_for_public_key(crypto_config.m_recipients.front().m_public_key);
+    crypto_config.m_payload_suite      = rstream::webtty::payload_suite_for(crypto_config.m_key_envelope_suite);
     if (!settings.m_client_credential.empty()) {
       if (!settings.m_expected_server_identity) {
         throw std::runtime_error("WebTTY client credential requires a locally trusted server endpoint identity");

@@ -21,6 +21,31 @@ class ReleaseWorkflowTest(unittest.TestCase):
             Path("release-please-config.json").read_text(encoding="utf-8")
         )
 
+    def test_webtty_cross_targets(self) -> None:
+        cross = Path("build-conan-cross.sh").read_text(encoding="utf-8")
+        supported = set(
+            subprocess.check_output(["rustc", "--print", "target-list"], text=True).split()
+        )
+        for system in ("windows", "linux", "macos"):
+            prefix = f"default_{system}_archs=("
+            items = next(line for line in cross.splitlines() if line.startswith(prefix))
+            architectures = items.removeprefix(prefix).removesuffix(")").replace('"', "").split()
+            for arch in architectures:
+                for libc in (("glibc", "musl") if system == "linux" else ("native",)):
+                    with self.subTest(system=system, arch=arch, libc=libc):
+                        target = subprocess.check_output(
+                            ["bash", "conan/webtty-rust-target.sh", system, arch, libc],
+                            text=True,
+                        ).strip()
+                        self.assertIn(target, supported)
+                        if system == "linux":
+                            self.assertIn("musl" if libc == "musl" else "gnu", target)
+                            self.assertEqual(arch.endswith("hf"), target.endswith("hf"))
+                        elif system == "windows":
+                            self.assertTrue(target.endswith("-pc-windows-gnullvm"))
+                        else:
+                            self.assertTrue(target.endswith("-apple-darwin"))
+
     def test_build_and_reliability_share_static_analysis(self) -> None:
         workflows = Path(".github/workflows")
         for name in ("build.yml", "reliability.yml"):
