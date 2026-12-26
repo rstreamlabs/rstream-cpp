@@ -1050,7 +1050,7 @@ static void check_cors_uri()
   assert(cors.m_exposed_headers == std::vector<std::string>{"ETag"});
   assert(cors.m_allow_credentials);
   assert(cors.m_max_age == 600);
-  for (const auto* query : {"rstrm.http_cors.max_age=-1", "rstrm.http_cors.max_age=10junk", "rstrm.http_cors.typo=value", "rstrm.http_cors.allow_credentials=true", "rstrm.protocol=tls&rstrm.http_cors.allowed_origins=https%3A%2F%2Fdashboard.example"}) {
+  for (const auto* query : {"rstrm.guest.password=invalid", "rstrm.guest_auth=email", "rstrm.http_cors.max_age=-1", "rstrm.http_cors.max_age=10junk", "rstrm.http_cors.typo=value", "rstrm.http_cors.allow_credentials=true", "rstrm.protocol=tls&rstrm.http_cors.allowed_origins=https%3A%2F%2Fdashboard.example"}) {
     rstream::io_rstrm::settings_acceptor invalid;
     ec.clear();
     rstream::io_rstrm::parse_settings_acceptor(parse_url(std::string("rstrm://edge?") + query), invalid, ec);

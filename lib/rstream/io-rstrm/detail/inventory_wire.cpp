@@ -107,6 +107,7 @@ listed_tunnel read_tunnel(const nlohmann::json& object)
   read_field(object, "upstream_tls", row.m_upstream_tls);
   read_field(object, "token_auth", row.m_token_auth);
   read_field(object, "rstream_auth", row.m_rstream_auth);
+  read_field(object, "guest_auth", row.m_guest_auth);
   read_field(object, "challenge_mode", row.m_challenge_mode);
   read_field(object, "datagram_guaranteed_delivery", row.m_datagram_guaranteed_delivery);
   read_field(object, "allow_cross_region_routing", row.m_allow_cross_region_routing);
@@ -169,6 +170,7 @@ nlohmann::json fields(const tunnel_filter& filters)
   put(object, "user_id", filters.m_user_id);
   put(object, "protocol", filters.m_protocol);
   put(object, "hostname", filters.m_hostname);
+  put(object, "guest_auth", filters.m_guest_auth);
   put(object, "http_version", filters.m_http_version);
   put(object, "status", filters.m_status);
   put(object, "publish", filters.m_publish);
@@ -328,6 +330,7 @@ void to_json(nlohmann::json& out, const listed_tunnel& row)
   detail::put(out, "upstream_tls", row.m_upstream_tls);
   detail::put(out, "token_auth", row.m_token_auth);
   detail::put(out, "rstream_auth", row.m_rstream_auth);
+  detail::put(out, "guest_auth", row.m_guest_auth);
   detail::put(out, "challenge_mode", row.m_challenge_mode);
   detail::put(out, "datagram_guaranteed_delivery", row.m_datagram_guaranteed_delivery);
   detail::put(out, "allow_cross_region_routing", row.m_allow_cross_region_routing);

@@ -4,6 +4,38 @@ The C++ SDK lets a process own a published or private bytestream tunnel.
 Choose an interface based on who creates the tunnel and whether the
 application chooses the transport in code or at startup.
 
+## Share an HTTP service with a reviewer
+
+With a client connected over verified TLS, set the guest policy before
+calling `async_create_tunnel`. The typed acceptor uses the same properties.
+
+```cpp
+namespace rstrm = rstream::io_rstrm;
+rstrm::tunnel_properties properties;
+properties.m_protocol = rstrm::protocol::http;
+properties.m_publish = true;
+rstrm::guest_access guest;
+guest.m_emails = {"reviewer@example.org"};
+properties.m_guest = guest;
+```
+
+The reviewer enters a code sent to the mailbox. Add exact domains to
+`m_email_domains` to allow every mailbox at those domains. For a different
+method, replace the email lists with one of `m_google_workspace`,
+`m_github_org`, `m_microsoft_tenant` or `m_password`. Use a secret store
+for passwords. Set `m_until` to a future RFC 3339 timestamp to bound access.
+
+Protocol 1.4.8 requires a compatible Engine before upgrading clients.
+Creation fails if the method is unavailable or unconfirmed. A valid
+token can provide a separate path. Guests cannot use private, mTLS,
+rstream Auth or passthrough tunnels. A challenge precedes browser sign-in.
+Inventory and filters expose only `m_guest_auth`. Guest URI parameters
+are rejected. Keep the original creation input for reconnects.
+
+The new fields change the layout of tunnel and inventory structures.
+Rebuild all consumers and plugins against matching headers and libraries.
+Do not mix binaries from different SDK builds.
+
 ## Direct API, acceptor or URI
 
 | Choose | Use it when | Who owns the control connection? |

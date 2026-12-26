@@ -321,6 +321,9 @@ void convert(tunnel_properties& dst, const protobuf::TunnelProperties& src)
   if (src.has_rstream_auth()) {
     dst.m_rstream_auth = src.rstream_auth().value();
   }
+  if (src.has_guest_auth()) {
+    dst.m_guest_auth = src.guest_auth().value();
+  }
   if (src.has_challenge_mode()) {
     dst.m_challenge_mode = src.challenge_mode().value();
   }

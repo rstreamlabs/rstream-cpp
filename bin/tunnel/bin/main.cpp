@@ -43,7 +43,7 @@ description:
   It is based on the rstream C++ SDK and provides a simple way to create a secure tunnel to the global network.
 
 usage:
-  rstream-tunnel [<target>] [--publish|--no-publish] [--http|--tls|--tcp] [--label=ARG]... [--cors-allow-origin=ARG]... [--cors-allow-method=ARG]... [--cors-allow-header=ARG]... [--cors-expose-header=ARG]... [--no-token|--token=ARG] [--retry|--no-retry] [options]
+  rstream-tunnel [<target>] [--publish|--no-publish] [--http|--tls|--tcp] [--label=ARG]... [--guest-email=ARG]... [--guest-email-domain=ARG]... [--cors-allow-origin=ARG]... [--cors-allow-method=ARG]... [--cors-allow-header=ARG]... [--cors-expose-header=ARG]... [--no-token|--token=ARG] [--retry|--no-retry] [options]
   rstream-tunnel (-h|--help)
   rstream-tunnel --version
 
@@ -88,6 +88,13 @@ publishing (terminated tunnels) options:
 
 http tunnel options:
   --http-version=ARG                    specify the HTTP version (http/1.1, h2c)
+  --guest-email=ARG                     allow this mailbox by code, repeatable
+  --guest-email-domain=ARG              allow this exact email domain, repeatable
+  --guest-google-workspace=ARG          require a managed Workspace domain
+  --guest-github-org=ARG                require active organization membership
+  --guest-microsoft-tenant=ARG          require membership in an Entra tenant UUID
+  --guest-password-file=ARG             read a shared password from a file or - for stdin
+  --guest-until=ARG                     expire guest access at an RFC 3339 timestamp
   --token-auth                          enable token based authentication
   --rstream-auth                        require rstream account authentication
   --challenge-mode                      require an interactive challenge before access
@@ -492,6 +499,46 @@ int run(int argc, char** argv)
         tunnel_properties.m_challenge_mode = true;
       }
     }
+  }
+  rstream::io_rstrm::guest_access guest;
+  guest.m_emails = args.at("--guest-email").asStringList();
+  guest.m_email_domains = args.at("--guest-email-domain").asStringList();
+  const auto read_option = [&args, &option_is_set](const char* name, auto& field) {
+    if (option_is_set(name)) {
+      field = args.at(name).asString();
+    }
+  };
+  read_option("--guest-google-workspace", guest.m_google_workspace);
+  read_option("--guest-github-org", guest.m_github_org);
+  read_option("--guest-microsoft-tenant", guest.m_microsoft_tenant);
+  read_option("--guest-until", guest.m_until);
+  if (option_is_set("--guest-password-file")) {
+    const auto path = args.at("--guest-password-file").asString();
+    std::ifstream file;
+    if (path != "-") {
+      file.open(path, std::ios::binary);
+    }
+    std::istream& source = path == "-" ? std::cin : file;
+    char line[259]{};
+    source.getline(line, sizeof(line));
+    const auto count = source.gcount() - (source.eof() ? 0 : 1);
+    if (source.fail() || count < 0 || std::char_traits<char>::length(line) != static_cast<std::size_t>(count)
+        || source.peek() != std::char_traits<char>::eof() || source.bad()) {
+      throw std::runtime_error("expected a single line in guest password input");
+    }
+    guest.m_password = std::string(line);
+    if (!guest.m_password->empty() && guest.m_password->back() == '\r') {
+      guest.m_password->pop_back();
+    }
+  }
+  if (!guest.m_emails.empty() || !guest.m_email_domains.empty() || guest.m_google_workspace || guest.m_github_org
+      || guest.m_microsoft_tenant || guest.m_password || guest.m_until) {
+    if (!publish || flag_tls || flag_tcp || guest.method().empty()
+        || tunnel_properties.m_mtls_auth.get_value_or(false) || tunnel_properties.m_rstream_auth.get_value_or(false)
+        || (tunnel_properties.m_tls_mode && *tunnel_properties.m_tls_mode == rstream::io_rstrm::tls_mode::passthrough)) {
+      throw std::runtime_error("choose one guest method on a published HTTP tunnel");
+    }
+    tunnel_properties.m_guest = std::move(guest);
   }
   rstream::io_rstrm::http_cors cors;
   cors.m_allowed_origins = args.at("--cors-allow-origin").asStringList();

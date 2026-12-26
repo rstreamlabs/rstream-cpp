@@ -387,6 +387,7 @@ class RSTREAM_GNUC_INTERNAL client::impl : public std::enable_shared_from_this<i
   client_details m_client_details;
 
   status m_status;
+  std::set<std::string> m_guest_methods;
 
   state_server_changed_signal_type m_state_changed_signal;
 };
@@ -930,6 +931,27 @@ void client::impl::async_create_tunnel_internal(const create_tunnel_op_type::ptr
       complete_create_tunnel(op, error::code::invalid_configuration, nullptr);
       return;
     }
+    const auto& properties = op->m_properties;
+    if (properties.m_guest_auth) {
+      complete_create_tunnel(op, error::code::invalid_configuration, nullptr);
+      return;
+    }
+    if (properties.m_guest) {
+      const auto method = properties.m_guest->method();
+      bool secure = false;
+#ifdef RSTREAM_WITH_IO_STREAMS
+      secure = m_socket.is_secure();
+#endif
+      if (!secure || method.empty() || !m_guest_methods.count(method)
+          || !properties.m_publish.get_value_or(true)
+          || properties.m_protocol.get_value_or(protocol::http) != protocol::http
+          || properties.m_rstream_auth.get_value_or(false)
+          || properties.m_mtls_auth.get_value_or(false)
+          || (properties.m_tls_mode && *properties.m_tls_mode == tls_mode::passthrough)) {
+        complete_create_tunnel(op, error::code::invalid_configuration, nullptr);
+        return;
+      }
+    }
     constexpr std::size_t max_request_id_attempts = 32;
     for (std::size_t attempt = 0; attempt < max_request_id_attempts; ++attempt) {
       const auto [op_it, inserted] = m_create_tunnel_ops.emplace(generate_request_id(), op);
@@ -1214,6 +1236,31 @@ void client::impl::do_create_tunnel(create_tunnel_ops_type::iterator create_tunn
   protobuf::TunnelProperties tunnel_properties;
   detail::convert(tunnel_properties, create_tunnel_op_it->second->m_properties);
   payload.mutable_tunnel_properties()->CopyFrom(tunnel_properties);
+  const auto& guest = create_tunnel_op_it->second->m_properties.m_guest;
+  if (guest) {
+    auto* out = payload.mutable_guest();
+    for (const auto& email : guest->m_emails) {
+      out->add_emails(email);
+    }
+    for (const auto& domain : guest->m_email_domains) {
+      out->add_email_domains(domain);
+    }
+    if (guest->m_google_workspace) {
+      out->set_google_workspace(*guest->m_google_workspace);
+    }
+    if (guest->m_github_org) {
+      out->set_github_org(*guest->m_github_org);
+    }
+    if (guest->m_microsoft_tenant) {
+      out->set_microsoft_tenant(*guest->m_microsoft_tenant);
+    }
+    if (guest->m_password) {
+      out->set_password(*guest->m_password);
+    }
+    if (guest->m_until) {
+      out->set_until(*guest->m_until);
+    }
+  }
   message.mutable_open_tunnel_req()->CopyFrom(payload);
   do_send_message(message);
 }
@@ -1515,8 +1562,10 @@ void client::impl::on_read_incoming_message(generation_type generation, const pr
       if (payload.has_ok()) {
         const auto& ok = payload.ok();
         if (!ok.client_id().empty()) {
+          m_guest_methods.clear();
           if (ok.has_server_details()) {
             const auto& details = ok.server_details();
+            m_guest_methods.insert(details.guest_methods().begin(), details.guest_methods().end());
             if (details.has_plan()) {
               m_status.m_plan = details.plan().value();
             }
@@ -1565,6 +1614,10 @@ void client::impl::on_read_incoming_message(generation_type generation, const pr
         else {
           if (payload.has_tunnel_properties()) {
             detail::convert(tunnel_properties, payload.tunnel_properties());
+            const auto& requested = it->second->m_properties.m_guest;
+            if (requested && (!tunnel_properties.m_guest_auth || requested->method() != *tunnel_properties.m_guest_auth)) {
+              error_code = error::code::protocol_error;
+            }
             if (!tunnel_properties.m_id) {
 #ifdef DEBUG_BUILD
               m_logger->trace("received tunnel response with no tunnel ID");

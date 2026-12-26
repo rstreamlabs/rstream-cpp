@@ -75,6 +75,19 @@ struct http_cors {
   std::int64_t m_max_age = 0;
 };
 
+// Private creation input. Never populated by inventory or response conversion.
+struct guest_access {
+  std::vector<std::string> m_emails;
+  std::vector<std::string> m_email_domains;
+  boost::optional<std::string> m_google_workspace;
+  boost::optional<std::string> m_github_org;
+  boost::optional<std::string> m_microsoft_tenant;
+  boost::optional<std::string> m_password;
+  boost::optional<std::string> m_until;
+
+  std::string method() const;
+};
+
 struct tunnel_properties {
   // tunnel properties
   boost::optional<std::string> m_id;
@@ -109,6 +122,8 @@ struct tunnel_properties {
   boost::optional<bool> m_datagram_guaranteed_delivery;
   boost::optional<bool> m_allow_cross_region_routing;
   boost::optional<http_cors> m_http_cors;
+  boost::optional<guest_access> m_guest;
+  boost::optional<std::string> m_guest_auth; // Response only.
 };
 
 struct config {

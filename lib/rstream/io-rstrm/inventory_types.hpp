@@ -61,6 +61,7 @@ struct listed_tunnel : inventory_row {
   std::optional<bool> m_allow_cross_region_routing;
   std::optional<std::uint16_t> m_port;
   std::optional<http_cors> m_http_cors;
+  std::optional<std::string> m_guest_auth;
 };
 
 void to_json(nlohmann::json& out, const listed_client& row);
@@ -93,6 +94,7 @@ struct tunnel_filter {
   std::optional<inventory_status> m_status;
   std::optional<bool> m_publish;
   std::optional<inventory_label_filter> m_labels;
+  std::optional<std::string> m_guest_auth;
 };
 
 struct inventory_filter {

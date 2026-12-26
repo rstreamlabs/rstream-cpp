@@ -85,6 +85,25 @@ Other project policies can restrict source networks, geography, or access
 by an authenticated browser. [HTTP authentication](https://rstream.io/docs/tunnels/http-tunnels/authentication)
 describes the caller experience and how to combine the available controls.
 
+### Invite a browser user
+
+Use a project and Engine that support guest email. Replace the mailbox with
+one the reviewer can open.
+
+```sh
+rstream-tunnel 127.0.0.1:8080 --http --publish --guest-email reviewer@example.org
+```
+
+Open the printed HTTPS address and enter the code in the original browser.
+Repeat `--guest-email` or `--guest-email-domain` to add recipients. For
+organization membership choose one of `--guest-google-workspace`,
+`--guest-github-org` or `--guest-microsoft-tenant` instead. A shared
+password can be read from a single-line file with `--guest-password-file`
+or from standard input with `--guest-password-file -`. Use a generated
+secret with at least 16 characters. Anyone with the secret can enter.
+Add `--guest-until` with a future RFC 3339 timestamp to end guest access.
+Stop the process with Ctrl+C to close the tunnel.
+
 ## Choose TCP or TLS for a different service
 
 | Mode | Command option | What the application provides |

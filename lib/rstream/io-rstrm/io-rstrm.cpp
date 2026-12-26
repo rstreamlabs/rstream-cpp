@@ -133,6 +133,45 @@ static const bool g_is_debug_build =
 namespace rstream {
 namespace io_rstrm {
 
+std::string guest_access::method() const
+{
+  std::string result;
+  if (!m_emails.empty() || !m_email_domains.empty()) {
+    if (m_emails.size() + m_email_domains.size() > 128) {
+      return {};
+    }
+    for (const auto& address : m_emails) {
+      if (address.empty() || address.find('@') == std::string::npos) {
+        return {};
+      }
+    }
+    for (const auto& domain : m_email_domains) {
+      if (domain.empty() || domain.find('*') != std::string::npos) {
+        return {};
+      }
+    }
+    result = "email";
+  }
+  const auto select = [&result](const auto& value, const char* method) {
+    if (value) {
+      if (value->empty() || !result.empty()) {
+        return false;
+      }
+      result = method;
+    }
+    return true;
+  };
+  if (!select(m_google_workspace, "google_workspace")
+      || !select(m_github_org, "github_org")
+      || !select(m_microsoft_tenant, "microsoft_tenant")
+      || !select(m_password, "password")
+      || (m_password && (m_password->size() < 16 || m_password->size() > 256))
+      || (m_until && m_until->empty())) {
+    return {};
+  }
+  return result;
+}
+
 static void parse_tunnel_properties(const boost::urls::url& url, tunnel_properties& properties, boost::system::error_code& error_code);
 
 static void parse_config(const boost::urls::url& url, config& config, boost::system::error_code& error_code);
@@ -271,6 +310,10 @@ void parse_tunnel_properties(const boost::urls::url& url, tunnel_properties& pro
   PARSE_PARAMS_VIEW_STRING_VEC(params, properties, "rstrm.", error_code, tls_alpns, ',')
   for (const auto param : params) {
     const std::string key = param.key;
+    if (key.rfind("rstrm.guest", 0) == 0) {
+      error_code = error::code::invalid_configuration;
+      return;
+    }
     if (key.rfind("rstrm.http_cors.", 0) != 0 || error_code) {
       continue;
     }
