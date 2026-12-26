@@ -355,7 +355,7 @@ static protobuf::Message server_hello_message(const rstream::webtty::endpoint_id
   transcript.m_session_id               = session_id;
   transcript.m_server_signing_key_id    = public_identity.m_signing_key_id;
   transcript.m_server_encryption_key_id = public_identity.m_encryption_key_id;
-  transcript.m_server_nonce             = bytes_from_string("websocket-client-runtime-server-nonce");
+  transcript.m_server_nonce             = rstream::webtty::byte_vector(32, 0x4e);
   transcript.m_auth_requirement         = rstream::webtty::auth_requirement::client_proof;
   transcript.m_payload_suites           = {rstream::webtty::payload_cipher_suite::aes_256_gcm};
   transcript.m_key_envelope_suites      = {rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm};
