@@ -53,7 +53,7 @@ options:
   --key-exchange=ARG          post-quantum key exchange (preferred, required, disabled)
   --authentication=ARG        post-quantum authentication (preferred, required, disabled)
   --crypto-suites=ARG         comma-separated WebTTY suite IDs
-  --authorized-client-keyring=ARG  trusted public WebTTY client keyring
+  --authorized-client-keyring=ARG  trusted public client keyring or list of approved keyrings
   --identity-file=ARG         local WebTTY server identity file
   --authorized-client-key=ARG authorized WebTTY client signing key (may be specified multiple times)
   --authorized-clients-file=ARG authorized WebTTY client keys file
@@ -396,16 +396,9 @@ int run(int argc, char** argv)
       };
     }
     if (!authorized_client_keyring.empty()) {
-      const auto trusted                                = rstream::webtty::cli::load_keyring(authorized_client_keyring, false).active_keys();
-      settings.m_authorized_client_signing_key_resolver = [trusted](const rstream::webtty::byte_vector& id) -> boost::optional<rstream::webtty::byte_vector> {
-        if (trusted->active()) {
-          for (const auto& pair : trusted->m_identities) {
-            if (pair.second.m_signing.m_key_id == id) {
-              return pair.second.m_signing.m_public_key;
-            }
-          }
-        }
-        return boost::none;
+      const auto document = rstream::webtty::cli::read_keyring_document(authorized_client_keyring, false);
+      settings.m_authorized_client_signing_key_resolver = [trusted = rstream::webtty::cli::approved_clients::parse(document)](const rstream::webtty::byte_vector& id) {
+        return trusted.resolve(id);
       };
     }
     else if (!(enrollment && enrollment->m_encryption_policy == "workspace_managed")) {

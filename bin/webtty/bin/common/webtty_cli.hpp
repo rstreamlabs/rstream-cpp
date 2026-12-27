@@ -525,7 +525,7 @@ inline endpoint_identity load_identity_file(const std::string& raw_path)
   return load_identity_json(read_identity_file(raw_path), "WebTTY identity file");
 }
 
-inline identity_keyring load_keyring(const std::string& raw_path, bool secrets)
+inline nlohmann::json read_keyring_document(const std::string& raw_path, bool secrets)
 {
   const auto path   = expand_path(raw_path);
   const auto status = std::filesystem::symlink_status(path);
@@ -539,11 +539,16 @@ inline identity_keyring load_keyring(const std::string& raw_path, bool secrets)
   }
 #endif
   try {
-    return identity_keyring::parse(parse_identity_document(read_identity_file(path)), secrets);
+    return parse_identity_document(read_identity_file(path));
   }
   catch (const nlohmann::json::exception&) {
     throw std::runtime_error("failed to parse WebTTY keyring");
   }
+}
+
+inline identity_keyring load_keyring(const std::string& raw_path, bool secrets)
+{
+  return identity_keyring::parse(read_keyring_document(raw_path, secrets), secrets);
 }
 
 inline std::optional<crypto_policy> runtime_crypto_policy(const std::string& exchange, const std::string& authentication, const std::string& suites)

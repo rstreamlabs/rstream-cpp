@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 
+#include <boost/optional.hpp>
 #include <nlohmann/json.hpp>
 
 #include <rstream/webtty/crypto_policy.hpp>
@@ -347,6 +348,64 @@ class identity_keyring {
   std::string m_usage;
   bool m_private = false;
   std::vector<keyring_detail::generation> m_history;
+};
+
+class approved_clients {
+ public:
+  static approved_clients parse(const nlohmann::json& doc)
+  {
+    approved_clients result;
+    if (doc.is_array()) {
+      keyring_detail::require(!doc.empty() && doc.size() <= 64);
+      for (const auto& entry : doc) {
+        keyring_detail::fields(entry, {"keyring", "authentication"});
+        const auto rule = entry.at("authentication").get<std::string>();
+        keyring_detail::require(!rule.empty());
+        result.add(identity_keyring::parse(entry.at("keyring"), false), parse_post_quantum_policy(rule));
+      }
+    }
+    else {
+      result.add(identity_keyring::parse(doc, false), post_quantum_policy::preferred);
+    }
+    return result;
+  }
+
+  boost::optional<byte_vector> resolve(const byte_vector& id) const
+  {
+    const auto it = m_keys.find(id);
+    if (it == m_keys.end() || !it->second.first->active()) {
+      return boost::none;
+    }
+    return it->second.second;
+  }
+
+ private:
+  void add(const identity_keyring& ring, post_quantum_policy rule)
+  {
+    keyring_detail::require(m_ids.insert(ring.id()).second);
+    const auto keys = ring.active_keys();
+    const auto count = m_keys.size();
+    std::set<byte_vector> local;
+    for (const auto& suite : crypto_suites()) {
+      const auto it = keys->m_identities.find(suite.m_id);
+      if (it == keys->m_identities.end()) {
+        continue;
+      }
+      const auto& signer = it->second.m_signing;
+      if (!local.insert(signer.m_key_id).second) {
+        continue;
+      }
+      keyring_detail::require(m_signers.insert(signer.m_key_id).second);
+      if (rule == post_quantum_policy::preferred || suite.m_hybrid_authentication == (rule == post_quantum_policy::required)) {
+        m_keys.emplace(signer.m_key_id, std::make_pair(keys, signer.m_public_key));
+      }
+    }
+    keyring_detail::require(m_keys.size() > count);
+  }
+
+  std::set<std::string> m_ids;
+  std::set<byte_vector> m_signers;
+  std::map<byte_vector, std::pair<std::shared_ptr<const endpoint_keyring>, byte_vector>> m_keys;
 };
 
 }  // namespace cli
