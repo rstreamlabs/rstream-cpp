@@ -121,6 +121,20 @@ struct verifier {
   bool m_private;
   std::string m_usage;
   byte_vector m_id;
+  std::map<byte_vector, signature_suite, detail::key_id_less> m_p384_roles;
+
+  void check_signing_role(signature_suite suite, const byte_vector& pub)
+  {
+    if (suite != signature_suite::mldsa65_ecdsa_p384_sha512 && suite != signature_suite::ecdsa_p384_sha384) {
+      return;
+    }
+    // Both canonical encodings end in the uncompressed P-384 point.
+    // Key IDs cover different encodings and cannot detect cross-role reuse.
+    constexpr std::size_t point_size = 97;
+    require(pub.size() == (suite == signature_suite::ecdsa_p384_sha384 ? 120u : 2049u));
+    const byte_vector point(pub.end() - point_size, pub.end());
+    require(point.front() == 4 && m_p384_roles.emplace(point, suite).first->second == suite);
+  }
 
   void read_keys(generation& g, byte_vector& out, const nlohmann::json& keys, bool signing, bool include_secrets, const generation* prior)
   {
@@ -151,7 +165,9 @@ struct verifier {
       byte_vector computed;
       std::error_code ec;
       if (signing) {
-        require(code == static_cast<std::uint32_t>(signing_suite_for(pub)));
+        const auto suite = signing_suite_for(pub);
+        require(code == static_cast<std::uint32_t>(suite));
+        check_signing_role(suite, pub);
         signing_key_id(computed, pub, ec);
         require(!ec && id == computed);
         if (secrets) {
@@ -163,7 +179,6 @@ struct verifier {
           g.m_signing = {id, pub, secret};
         }
         else {
-          const auto suite = signing_suite_for(pub);
           require(signing_suite_for(g.m_signing.m_public_key) == signature_suite::mldsa65_ecdsa_p384_sha512);
           require((suite == signature_suite::ecdsa_p256_sha256 || suite == signature_suite::ecdsa_p384_sha384) && !g.signer(suite));
           g.m_additional.push_back({id, pub, secret});
@@ -256,7 +271,7 @@ class identity_keyring {
     require(number(doc, "version", 2) == 2 && history.is_array() && !history.empty() && history.size() <= 128);
     auto usage = doc.at("usage").get<std::string>();
     require(usage == "webtty" || usage == "workspace-device" || usage == "workspace-service" || usage == "workspace");
-    verifier check{{}, {}, {}, secrets, usage, bytes(doc, "id", 32)};
+    verifier check{{}, {}, {}, secrets, usage, bytes(doc, "id", 32), {}};
     for (const auto& entry : history) {
       if (entry.contains("revoked_id")) {
         const auto id = bytes(entry, "revoked_id");

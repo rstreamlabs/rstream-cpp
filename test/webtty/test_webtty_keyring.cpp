@@ -1,5 +1,6 @@
 // See LICENSE file in the project root for license information.
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -182,6 +183,19 @@ void check_three_signers()
   const auto doc  = fixture("three-signers-go.json");
   const auto ring = cli::identity_keyring::parse(doc, false);
   assert(ring.active(doc["history"][0]["not_before"].get<std::uint64_t>()));
+  const auto& keys     = doc["history"][0]["signing"];
+  const auto composite = cli::keyring_detail::bytes(keys[0], "public");
+  auto classical       = cli::keyring_detail::bytes(keys[1], "public");
+  std::copy(composite.end() - 97, composite.end(), classical.end() - 97);
+  const auto hybrid = signature_suite::mldsa65_ecdsa_p384_sha512;
+  const auto ecdsa  = signature_suite::ecdsa_p384_sha384;
+  cli::keyring_detail::verifier first{};
+  first.check_signing_role(hybrid, composite);
+  first.check_signing_role(hybrid, composite);
+  rejects([&] { first.check_signing_role(ecdsa, classical); });
+  cli::keyring_detail::verifier second{};
+  second.check_signing_role(ecdsa, classical);
+  rejects([&] { second.check_signing_role(hybrid, composite); });
   for (const auto* field : {"secondary_proof", "tertiary_proof"}) {
     auto changed = doc;
     changed["history"][0].erase(field);
