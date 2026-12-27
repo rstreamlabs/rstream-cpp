@@ -188,6 +188,10 @@ int main()
   check_selection();
   check_negotiation();
   check_composite_proof();
+  check_history("selective-go.json", false);
+  auto changed = fixture("selective-go.json");
+  changed["history"].back().erase("revoked_id");
+  rejects([&] { cli::identity_keyring::parse(changed, false); });
   check_history("hybrid-js.json", true);
   check_history("keyring-public-v2.json", false);
   check_history("keyring-js-v2.json", true);

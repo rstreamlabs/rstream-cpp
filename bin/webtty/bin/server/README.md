@@ -52,6 +52,12 @@ use `--keyring` for the local private file and `--authorized-client-keyring`
 for the verified public history of the peer. Keep these options separate
 from fixed identity files and registered server enrollment.
 
+The server verifies the public history and the current key pairs when
+loading an identity. A selective rotation preserves the other keys and
+their expiry. A revoked recipient is unavailable for replay. Reload the
+verified files after updates. A change of primary signing algorithm
+requires a new enrollment.
+
 ## Choose the execution account
 
 Use `spawn` for a child process under the server's account. Registered

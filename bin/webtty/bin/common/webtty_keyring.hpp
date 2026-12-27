@@ -110,11 +110,13 @@ struct generation {
 
 struct verifier {
   std::set<byte_vector> m_seen;
+  std::set<byte_vector> m_erased;
+  std::set<byte_vector> m_revoked;
   bool m_private;
   std::string m_usage;
   byte_vector m_id;
 
-  void read_keys(generation& g, byte_vector& out, const nlohmann::json& keys, bool signing, bool secrets)
+  void read_keys(generation& g, byte_vector& out, const nlohmann::json& keys, bool signing, bool include_secrets, const generation* prior)
   {
     require(keys.is_array() && keys.size() <= (signing ? 2u : 3u));
     append_uint32_be(out, static_cast<std::uint32_t>(keys.size()));
@@ -123,7 +125,19 @@ struct verifier {
       const auto code = static_cast<std::uint32_t>(number(k, "algorithm", 0xffffffff));
       const auto id   = bytes(k, "id", signing ? 32 : 16);
       const auto pub  = bytes(k, "public");
-      require(m_seen.insert(id).second && k.contains("private") == secrets);
+      const bool secrets = include_secrets && !m_erased.count(id);
+      require(!m_revoked.count(id) && k.contains("private") == secrets);
+      if (!m_seen.insert(id).second) {
+        require(prior && g.m_until <= prior->m_until);
+        if (signing) {
+          const auto* key = prior->signer(static_cast<signature_suite>(code));
+          require(key && id == key->m_key_id && pub == key->m_public_key);
+        }
+        else {
+          const auto it = prior->m_encryption.find(static_cast<key_envelope_suite>(code));
+          require(it != prior->m_encryption.end() && id == it->second.m_key_id && pub == it->second.m_public_key);
+        }
+      }
       const auto secret = secrets ? bytes(k, "private") : byte_vector{};
       append_uint32_be(out, code);
       append_length_prefixed(out, id);
@@ -164,7 +178,7 @@ struct verifier {
 
   generation read(const nlohmann::json& value, const std::vector<generation>& history, bool last)
   {
-    fields(value, {"generation", "not_before", "not_after", "revoked", "encryption", "signing", "proof", "secondary_proof", "authorization"});
+    fields(value, {"generation", "not_before", "not_after", "revoked", "revoked_id", "encryption", "signing", "proof", "secondary_proof", "authorization"});
     const auto index = number(value, "generation", 128);
     require(index == history.size() + 1);
     generation g;
@@ -181,8 +195,18 @@ struct verifier {
     timestamp(out, g.m_from);
     timestamp(out, g.m_until);
     out.push_back(revoked ? 1 : 0);
-    read_keys(g, out, value.at("encryption"), false, m_private);
-    read_keys(g, out, value.at("signing"), true, m_private && last);
+    const auto* prior = history.empty() ? nullptr : &history.back();
+    byte_vector removed;
+    if (value.contains("revoked_id")) {
+      removed = bytes(value, "revoked_id");
+      require(prior && !revoked && m_seen.count(removed) && m_revoked.insert(removed).second);
+      require(removed.size() == 16 || removed == prior->m_secondary.m_key_id);
+    }
+    read_keys(g, out, value.at("encryption"), false, m_private, prior);
+    read_keys(g, out, value.at("signing"), true, m_private && last, prior);
+    if (!removed.empty()) {
+      append_length_prefixed(out, removed);
+    }
     g.m_digest.resize(SHA256_DIGEST_LENGTH);
     SHA256(out.data(), out.size(), g.m_digest.data());
     if (history.empty()) {
@@ -220,7 +244,15 @@ class identity_keyring {
     require(number(doc, "version", 2) == 2 && history.is_array() && !history.empty() && history.size() <= 128);
     auto usage = doc.at("usage").get<std::string>();
     require(usage == "webtty" || usage == "workspace-device" || usage == "workspace-service" || usage == "workspace");
-    verifier check{{}, secrets, usage, bytes(doc, "id", 32)};
+    verifier check{{}, {}, {}, secrets, usage, bytes(doc, "id", 32)};
+    for (const auto& entry : history) {
+      if (entry.contains("revoked_id")) {
+        const auto id = bytes(entry, "revoked_id");
+        if (id.size() == 16) {
+          check.m_erased.insert(id);
+        }
+      }
+    }
     identity_keyring result;
     result.m_usage   = usage;
     result.m_private = secrets;
@@ -239,6 +271,11 @@ class identity_keyring {
 
   bool extends(const identity_keyring& previous, std::uint64_t at) const
   {
+    for (auto i = previous.m_history.size(); i < m_history.size(); ++i) {
+      if (m_history[i].m_until && signing_suite_for(m_history[i].m_signing.m_public_key) != signing_suite_for(m_history[i - 1].m_signing.m_public_key)) {
+        return false;
+      }
+    }
     const auto& head = m_history.back();
     return m_history.size() > previous.m_history.size() && m_history[previous.m_history.size() - 1].m_digest == previous.m_history.back().m_digest && head.m_from <= at && (head.m_until == 0 || active(at));
   }
@@ -297,7 +334,7 @@ class identity_keyring {
     if (m_private) {
       for (const auto& g : m_history) {
         auto it = g.m_encryption.find(suite);
-        if (it != g.m_encryption.end() && it->second.m_key_id == id) {
+        if (it != g.m_encryption.end() && it->second.m_key_id == id && !it->second.m_private_key.empty()) {
           return it->second;
         }
       }
