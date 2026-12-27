@@ -10,9 +10,12 @@ namespace rstream {
 namespace webtty {
 
 enum class crypto_suite_id : std::uint32_t {
-  x25519_p256 = 1,
-  p256_p256   = 2,
-  xwing_p256  = 3
+  x25519_p256      = 1,
+  p256_p256        = 2,
+  xwing_p256       = 3,
+  xwing_composite  = 4,
+  x25519_composite = 5,
+  p256_composite   = 6
 };
 
 enum class post_quantum_policy {

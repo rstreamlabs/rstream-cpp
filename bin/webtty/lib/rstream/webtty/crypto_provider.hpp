@@ -8,7 +8,7 @@
 
 namespace rstream {
 namespace webtty {
-namespace envelope_provider {
+namespace crypto_provider {
 
 constexpr std::size_t p256_public_key_size        = 65;
 constexpr std::size_t xwing_public_key_size       = 1216;
@@ -35,6 +35,12 @@ inline output write(byte_vector& bytes)
   return {bytes.data(), bytes.size()};
 }
 
+extern "C" int rstream_webtty_composite_generate(output private_key);
+extern "C" int rstream_webtty_composite_public(input private_key, output public_key);
+extern "C" int rstream_webtty_composite_validate(input public_key);
+extern "C" int rstream_webtty_composite_sign(input private_key, input public_key, input digest, output signature);
+extern "C" int rstream_webtty_composite_verify(input public_key, input digest, input signature);
+
 extern "C" int rstream_webtty_xwing_public(input seed, output public_key);
 extern "C" int rstream_webtty_xwing_seal(input public_key, input info, input aad, input key, output enc, output wrapped);
 extern "C" int rstream_webtty_xwing_open(input seed, input enc, input info, input aad, input wrapped, output key);
@@ -45,6 +51,6 @@ extern "C" int rstream_webtty_p256_public(input seed, output public_key);
 extern "C" int rstream_webtty_p256_seal(input public_key, input info, input aad, input key, output enc, output wrapped);
 extern "C" int rstream_webtty_p256_open(input seed, input enc, input info, input aad, input wrapped, output key);
 
-}  // namespace envelope_provider
+}  // namespace crypto_provider
 }  // namespace webtty
 }  // namespace rstream

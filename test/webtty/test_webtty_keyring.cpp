@@ -74,7 +74,8 @@ void check_history(const std::string& name, bool revoked)
   prefix["history"].erase(prefix["history"].end() - 1);
   auto previous = cli::identity_keyring::parse(prefix, false);
   assert(previous.active(now) && previous.fingerprint() != ring.fingerprint());
-  assert(ring.extends(previous, now) && !ring.extends(previous, now - 1));
+  const auto transition = doc["history"].back()["not_before"].get<std::uint64_t>();
+  assert(ring.extends(previous, transition) && !ring.extends(previous, transition - 1));
   assert(!previous.extends(ring, now) && !ring.extends(ring, now));
   auto changed                        = doc;
   changed["history"][0]["not_before"] = now - 1;
@@ -90,11 +91,48 @@ void check_history(const std::string& name, bool revoked)
   rejects([&] { cli::identity_keyring::parse(changed, false); });
 }
 
+void check_composite_proof()
+{
+  endpoint_identity server;
+  std::error_code ec;
+  constexpr auto signing  = signature_suite::mldsa65_ecdsa_p384_sha512;
+  constexpr auto envelope = key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm;
+  generate_endpoint_identity(server, envelope, signing, ec);
+  assert(!ec && server.m_signing.m_private_key.size() == 96 && server.m_signing.m_public_key.size() == 2049);
+  signing_identity restored;
+  signing_identity_from_private_key(restored, server.m_signing.m_private_key, ec);
+  assert(!ec && restored.m_public_key == server.m_signing.m_public_key);
+  server_proof_transcript transcript;
+  transcript.m_transport                = "websocket";
+  transcript.m_server_signing_key_id    = restored.m_key_id;
+  transcript.m_server_encryption_key_id = server.m_encryption.m_key_id;
+  transcript.m_server_nonce             = byte_vector(32, 0x4e);
+  transcript.m_payload_suites           = {payload_cipher_suite::aes_256_gcm};
+  transcript.m_key_envelope_suites      = {envelope};
+  transcript.m_signature_suites         = {signing};
+  byte_vector hash, proof;
+  sign_webtty_server_proof_transcript(hash, proof, restored, transcript, ec);
+  assert(!ec && proof.size() > 3309);
+  verify_webtty_server_proof_transcript(restored.m_public_key, transcript, proof, ec);
+  assert(!ec);
+  for (auto index : {std::size_t(0), proof.size() - 1}) {
+    auto changed = proof;
+    changed[index] ^= 1;
+    verify_webtty_server_proof_transcript(restored.m_public_key, transcript, changed, ec);
+    assert(ec);
+  }
+  proof.resize(3309);
+  verify_webtty_server_proof_transcript(restored.m_public_key, transcript, proof, ec);
+  assert(ec);
+}
+
 }  // namespace
 
 int main()
 {
   check_selection();
+  check_composite_proof();
+  check_history("hybrid-js.json", true);
   check_history("keyring-public-v2.json", false);
   check_history("keyring-js-v2.json", true);
   rejects([] { cli::parse_identity_document(R"({"id":"a","id":"b"})"); });

@@ -354,27 +354,12 @@ inline byte_vector webtty_server_admission_transcript(const nlohmann::json& proo
 
 inline byte_vector sign_webtty_server_admission_digest(const endpoint_identity& identity, const byte_vector& digest)
 {
-  if (digest.size() != SHA256_DIGEST_LENGTH) {
-    throw std::runtime_error("WebTTY server admission digest is invalid");
-  }
-  const unsigned char* raw = identity.m_signing.m_private_key.data();
-  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(d2i_AutoPrivateKey(nullptr, &raw, static_cast<long>(identity.m_signing.m_private_key.size())), EVP_PKEY_free);
-  if (!key || EVP_PKEY_id(key.get()) != EVP_PKEY_EC) {
-    throw std::runtime_error("WebTTY server admission signing key is invalid");
-  }
-  std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> ctx(EVP_PKEY_CTX_new(key.get(), nullptr), EVP_PKEY_CTX_free);
-  if (!ctx || EVP_PKEY_sign_init(ctx.get()) <= 0 || EVP_PKEY_CTX_set_signature_md(ctx.get(), EVP_sha256()) <= 0) {
+  std::error_code ec;
+  byte_vector signature;
+  sign_webtty_digest(signature, identity.m_signing, digest, ec);
+  if (ec) {
     throw std::runtime_error("WebTTY server admission signing failed");
   }
-  std::size_t size = 0;
-  if (EVP_PKEY_sign(ctx.get(), nullptr, &size, digest.data(), digest.size()) <= 0 || size == 0) {
-    throw std::runtime_error("WebTTY server admission signing failed");
-  }
-  byte_vector signature(size);
-  if (EVP_PKEY_sign(ctx.get(), signature.data(), &size, digest.data(), digest.size()) <= 0) {
-    throw std::runtime_error("WebTTY server admission signing failed");
-  }
-  signature.resize(size);
   return signature;
 }
 
@@ -389,7 +374,7 @@ inline std::string create_server_admission_label(const server_enrollment& enroll
   }
   nlohmann::json proof = {
       {"version", 1},
-      {"suite", "webtty-server-admission-ecdsa-p256-sha256-v1"},
+      {"suite", signing_suite_for(identity.m_signing.m_public_key) == signature_suite::mldsa65_ecdsa_p384_sha512 ? "webtty-server-admission-mldsa65-ecdsa-p384-sha512-v1" : "webtty-server-admission-ecdsa-p256-sha256-v1"},
       {"workspace_id", enrollment.m_workspace_id},
       {"project_id", enrollment.m_project_id},
       {"server_id", enrollment.m_server_id},
@@ -438,6 +423,15 @@ inline key_envelope_suite suite_for_public_key(const byte_vector& key)
   return find_envelope_format([&](const auto& item) { return item.public_size == key.size(); }).suite;
 }
 
+inline std::string endpoint_format(const envelope_format& format, signature_suite suite)
+{
+  const std::string canonical = format.endpoint;
+  if (suite == signature_suite::ecdsa_p256_sha256) {
+    return canonical;
+  }
+  return canonical.substr(0, canonical.size() - std::string("-ecdsa-p256-v1").size()) + "-mldsa65-ecdsa-p384-sha512-v1";
+}
+
 inline endpoint_identity identity_from_json(const nlohmann::json& json)
 {
   if (!json.is_object()) {
@@ -450,7 +444,8 @@ inline endpoint_identity identity_from_json(const nlohmann::json& json)
     throw std::runtime_error("unsupported WebTTY identity version");
   }
   const auto suite   = json.value("crypto_suite", std::string());
-  const auto& format = find_envelope_format([&](const auto& item) { return item.endpoint == suite; });
+  const auto signing_public = base64url_decode(json.at("signing_public_key").get<std::string>(), 0, "WebTTY endpoint signing public key");
+  const auto& format        = find_envelope_format([&](const auto& item) { return endpoint_format(item, signing_suite_for(signing_public)) == suite; });
   endpoint_identity identity;
   identity.m_encryption.m_key_envelope_suite = format.suite;
   identity.m_encryption.m_key_id      = base64url_decode(json.at("encryption_key_id").get<std::string>(), 16, "WebTTY endpoint encryption key id");
@@ -463,7 +458,7 @@ inline endpoint_identity identity_from_json(const nlohmann::json& json)
     throw std::runtime_error("WebTTY endpoint encryption public key does not match private key");
   }
   identity.m_signing.m_key_id      = base64url_decode(json.at("signing_key_id").get<std::string>(), 32, "WebTTY endpoint signing key id");
-  identity.m_signing.m_public_key  = base64url_decode(json.at("signing_public_key").get<std::string>(), 0, "WebTTY endpoint signing public key");
+  identity.m_signing.m_public_key  = signing_public;
   identity.m_signing.m_private_key = base64url_decode(json.at("signing_private_key").get<std::string>(), 0, "WebTTY endpoint signing private key");
   signing_identity normalized_signing;
   signing_identity_from_private_key(normalized_signing, identity.m_signing.m_private_key, error_code);
@@ -477,7 +472,7 @@ inline nlohmann::json identity_to_json(const endpoint_identity& identity)
 {
   return {
       {"version", key_file_version},
-      {"crypto_suite", find_envelope_format([&](const auto& item) { return item.suite == identity.m_encryption.m_key_envelope_suite; }).endpoint},
+      {"crypto_suite", endpoint_format(find_envelope_format([&](const auto& item) { return item.suite == identity.m_encryption.m_key_envelope_suite; }), signing_suite_for(identity.m_signing.m_public_key))},
       {"encryption_key_id", base64url_encode(identity.m_encryption.m_key_id)},
       {"encryption_public_key", base64url_encode(identity.m_encryption.m_public_key)},
       {"encryption_private_key", base64url_encode(identity.m_encryption.m_private_key)},

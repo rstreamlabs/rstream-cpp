@@ -65,10 +65,13 @@ WebTTY keyring. The current generation must be valid at load time.
 | P-256 | ECDH and HKDF-SHA-256 | AES-256-GCM with a nonce prefix |
 
 All recipients of a session key must support the same envelope format.
-These identities use ECDSA P-256 for endpoint authentication. Selecting
-X-Wing changes how the session key reaches its recipients. The P-256
-format allows interoperability with restricted peers and does not
-establish FIPS validation of the native executable.
+For mutual authentication, provision both peers with the same signing
+algorithm. A composite identity requires both ML-DSA-65 and ECDSA P-384
+signatures on the session proof. A classical identity uses ECDSA P-256.
+Verify the signing key and encryption key together when enrolling a peer.
+
+The P-256 envelope format allows interoperability with restricted peers.
+It does not establish FIPS validation of the native executable.
 
 ## Client and server configuration
 

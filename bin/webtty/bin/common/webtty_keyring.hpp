@@ -84,7 +84,7 @@ inline void verify(const std::string& purpose, const byte_vector& digest, const 
   append_length_prefixed(message, "rstream-identity-" + purpose + "-v2");
   append_length_prefixed(message, digest);
   std::error_code ec;
-  verify_p256_der_signature(public_key, message, signature, ec);
+  verify_webtty_message(public_key, message, signature, ec);
   require(!ec);
 }
 
@@ -94,6 +94,18 @@ struct generation {
   byte_vector m_digest;
   std::map<key_envelope_suite, e2e_identity> m_encryption;
   signing_identity m_signing;
+  signing_identity m_secondary;
+
+  const signing_identity* signer(signature_suite suite) const
+  {
+    if (!m_signing.m_key_id.empty() && signing_suite_for(m_signing.m_public_key) == suite) {
+      return &m_signing;
+    }
+    if (!m_secondary.m_key_id.empty() && signing_suite_for(m_secondary.m_public_key) == suite) {
+      return &m_secondary;
+    }
+    return nullptr;
+  }
 };
 
 struct verifier {
@@ -104,7 +116,7 @@ struct verifier {
 
   void read_keys(generation& g, byte_vector& out, const nlohmann::json& keys, bool signing, bool secrets)
   {
-    require(keys.is_array() && keys.size() <= (signing ? 1u : 3u));
+    require(keys.is_array() && keys.size() <= (signing ? 2u : 3u));
     append_uint32_be(out, static_cast<std::uint32_t>(keys.size()));
     for (const auto& k : keys) {
       fields(k, {"algorithm", "id", "public", "private"});
@@ -119,7 +131,7 @@ struct verifier {
       byte_vector computed;
       std::error_code ec;
       if (signing) {
-        require(code == static_cast<std::uint32_t>(signature_suite::ecdsa_p256_sha256));
+        require(code == static_cast<std::uint32_t>(signing_suite_for(pub)));
         signing_key_id(computed, pub, ec);
         require(!ec && id == computed);
         if (secrets) {
@@ -127,7 +139,13 @@ struct verifier {
           signing_identity_from_private_key(normalized, secret, ec);
           require(!ec && normalized.m_public_key == pub);
         }
-        g.m_signing = {id, pub, secret};
+        if (g.m_signing.m_key_id.empty()) {
+          g.m_signing = {id, pub, secret};
+        }
+        else {
+          require(signing_suite_for(pub) == signature_suite::ecdsa_p256_sha256 && signing_suite_for(g.m_signing.m_public_key) == signature_suite::mldsa65_ecdsa_p384_sha512);
+          g.m_secondary = {id, pub, secret};
+        }
       }
       else {
         const auto suite = static_cast<key_envelope_suite>(code);
@@ -146,7 +164,7 @@ struct verifier {
 
   generation read(const nlohmann::json& value, const std::vector<generation>& history, bool last)
   {
-    fields(value, {"generation", "not_before", "not_after", "revoked", "encryption", "signing", "proof", "authorization"});
+    fields(value, {"generation", "not_before", "not_after", "revoked", "encryption", "signing", "proof", "secondary_proof", "authorization"});
     const auto index = number(value, "generation", 128);
     require(index == history.size() + 1);
     generation g;
@@ -174,6 +192,10 @@ struct verifier {
       const auto& previous = history.back();
       require(g.m_from >= previous.m_from && g.m_from < previous.m_until);
       verify("transition", g.m_digest, previous.m_signing.m_public_key, bytes(value, "authorization"));
+    }
+    require(value.contains("secondary_proof") == !g.m_secondary.m_key_id.empty());
+    if (!g.m_secondary.m_key_id.empty()) {
+      verify("secondary-possession", g.m_digest, g.m_secondary.m_public_key, bytes(value, "secondary_proof"));
     }
     if (revoked) {
       require(g.m_encryption.empty() && g.m_signing.m_key_id.empty() && !value.contains("proof"));
@@ -234,7 +256,7 @@ class identity_keyring {
     const auto& g = m_history.back();
     std::vector<crypto_suite_id> available;
     for (const auto& suite : crypto_suites()) {
-      if (g.m_encryption.count(suite.m_envelope)) {
+      if (g.m_encryption.count(suite.m_envelope) && g.signer(suite.m_signature)) {
         available.push_back(suite.m_id);
       }
     }
@@ -243,7 +265,7 @@ class identity_keyring {
     if (!selected || ec) {
       throw std::runtime_error("no matching WebTTY keyring suite");
     }
-    return {g.m_encryption.at(selected->m_envelope), g.m_signing};
+    return {g.m_encryption.at(selected->m_envelope), *g.signer(selected->m_signature)};
   }
 
   e2e_identity archive_recipient(key_envelope_suite suite, const byte_vector& id) const

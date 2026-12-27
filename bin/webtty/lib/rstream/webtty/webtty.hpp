@@ -63,7 +63,8 @@ enum class protocol_version {
 };
 
 enum class signature_suite {
-  ecdsa_p256_sha256 = 1
+  ecdsa_p256_sha256         = 1,
+  mldsa65_ecdsa_p384_sha512 = 2
 };
 
 enum class auth_requirement {
@@ -230,6 +231,10 @@ void e2e_identity_from_private_key(e2e_identity& dst, const byte_vector& private
 bool valid_encryption_public_key(key_envelope_suite suite, const byte_vector& public_key);
 void e2e_key_id(byte_vector& dst, const byte_vector& public_key, std::error_code& error_code);
 
+signature_suite signing_suite_for(const byte_vector& public_key);
+void sign_webtty_digest(byte_vector& signature, const signing_identity& identity, const byte_vector& digest, std::error_code& error_code);
+void verify_webtty_message(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
+void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, signature_suite signing, std::error_code& error_code);
 void generate_endpoint_identity(endpoint_identity& dst, std::error_code& error_code);
 void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, std::error_code& error_code);
 

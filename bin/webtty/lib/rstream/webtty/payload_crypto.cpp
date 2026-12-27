@@ -13,7 +13,7 @@
 #include <openssl/rand.h>
 #include <openssl/sha.h>
 
-#include "envelope_provider.hpp"
+#include "crypto_provider.hpp"
 #include "error.hpp"
 #include "webtty.hpp"
 
@@ -230,9 +230,9 @@ std::size_t public_key_size(key_envelope_suite suite)
 {
   switch (suite) {
     case key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm:
-      return envelope_provider::xwing_public_key_size;
+      return crypto_provider::xwing_public_key_size;
     case key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce:
-      return envelope_provider::p256_public_key_size;
+      return crypto_provider::p256_public_key_size;
     case key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm:
       return x25519_public_key_size;
     default:
@@ -387,15 +387,15 @@ void normalize_identity(e2e_identity& dst, const e2e_identity& src, std::error_c
   }
   byte_vector derived;
   if (suite == key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm) {
-    derived.resize(envelope_provider::xwing_public_key_size);
-    if (!envelope_provider::rstream_webtty_xwing_public(envelope_provider::read(src.m_private_key), envelope_provider::write(derived))) {
+    derived.resize(crypto_provider::xwing_public_key_size);
+    if (!crypto_provider::rstream_webtty_xwing_public(crypto_provider::read(src.m_private_key), crypto_provider::write(derived))) {
       set_crypto_error(error_code);
       return;
     }
   }
   else if (suite == key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce) {
-    derived.resize(envelope_provider::p256_public_key_size);
-    if (!envelope_provider::rstream_webtty_p256_public(envelope_provider::read(src.m_private_key), envelope_provider::write(derived))) {
+    derived.resize(crypto_provider::p256_public_key_size);
+    if (!crypto_provider::rstream_webtty_p256_public(crypto_provider::read(src.m_private_key), crypto_provider::write(derived))) {
       set_crypto_error(error_code);
       return;
     }
@@ -710,9 +710,9 @@ void generate_e2e_identity(e2e_identity& dst, key_envelope_suite suite, std::err
     return;
   }
   if (suite != key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm) {
-    byte_vector seed(envelope_provider::seed_size);
+    byte_vector seed(crypto_provider::seed_size);
     if (suite == key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce) {
-      if (!envelope_provider::rstream_webtty_p256_generate(envelope_provider::write(seed))) {
+      if (!crypto_provider::rstream_webtty_p256_generate(crypto_provider::write(seed))) {
         set_crypto_error(error_code);
       }
     }
@@ -760,13 +760,13 @@ bool valid_encryption_public_key(key_envelope_suite suite, const byte_vector& pu
   if (suite == key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm) {
     return true;
   }
-  return envelope_provider::rstream_webtty_valid_public(static_cast<std::uint32_t>(suite), envelope_provider::read(public_key)) == 1;
+  return crypto_provider::rstream_webtty_valid_public(static_cast<std::uint32_t>(suite), crypto_provider::read(public_key)) == 1;
 }
 
 void e2e_key_id(byte_vector& dst, const byte_vector& public_key, std::error_code& error_code)
 {
   error_code.clear();
-  if (public_key.size() != x25519_public_key_size && public_key.size() != envelope_provider::p256_public_key_size && public_key.size() != envelope_provider::xwing_public_key_size) {
+  if (public_key.size() != x25519_public_key_size && public_key.size() != crypto_provider::p256_public_key_size && public_key.size() != crypto_provider::xwing_public_key_size) {
     error_code = error::code::crypto_error;
     return;
   }
@@ -822,11 +822,11 @@ payload_crypto::ptr make_e2e_client_payload_crypto(const e2e_payload_crypto_conf
     key_envelope envelope;
     if (config.m_key_envelope_suite != key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm) {
       const bool p256             = config.m_key_envelope_suite == key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce;
-      const auto seal             = p256 ? envelope_provider::rstream_webtty_p256_seal : envelope_provider::rstream_webtty_xwing_seal;
+      const auto seal             = p256 ? crypto_provider::rstream_webtty_p256_seal : crypto_provider::rstream_webtty_xwing_seal;
       envelope.m_recipient_key_id = recipient_key_id;
-      envelope.m_encapsulated_key.resize(p256 ? envelope_provider::p256_public_key_size : envelope_provider::xwing_encapsulated_key_size);
+      envelope.m_encapsulated_key.resize(p256 ? crypto_provider::p256_public_key_size : crypto_provider::xwing_encapsulated_key_size);
       envelope.m_wrapped_key.resize(payload_key_size + aes_gcm_tag_size + (p256 ? aes_gcm_nonce_size : 0));
-      if (!seal(envelope_provider::read(recipient.m_public_key), envelope_provider::read(info), envelope_provider::read(aad), envelope_provider::read(payload_key), envelope_provider::write(envelope.m_encapsulated_key), envelope_provider::write(envelope.m_wrapped_key))) {
+      if (!seal(crypto_provider::read(recipient.m_public_key), crypto_provider::read(info), crypto_provider::read(aad), crypto_provider::read(payload_key), crypto_provider::write(envelope.m_encapsulated_key), crypto_provider::write(envelope.m_wrapped_key))) {
         set_crypto_error(error_code);
       }
     }
@@ -861,7 +861,7 @@ payload_crypto::ptr make_e2e_server_payload_crypto(const session_key_grant& sess
   std::set<byte_vector> recipients;
   for (const auto& envelope : session_key_grant.m_key_envelopes) {
     if (envelope.m_recipient_key_id.size() != payload_key_id_size || !recipients.insert(envelope.m_recipient_key_id).second
-        || envelope.m_encapsulated_key.size() != (hybrid ? envelope_provider::xwing_encapsulated_key_size : public_key_size(identity.m_key_envelope_suite))
+        || envelope.m_encapsulated_key.size() != (hybrid ? crypto_provider::xwing_encapsulated_key_size : public_key_size(identity.m_key_envelope_suite))
         || envelope.m_wrapped_key.size() != payload_key_size + aes_gcm_tag_size + (p256 ? aes_gcm_nonce_size : 0)) {
       set_crypto_error(error_code);
       return nullptr;
@@ -878,9 +878,9 @@ payload_crypto::ptr make_e2e_server_payload_crypto(const session_key_grant& sess
   auto aad  = hpke_aad(matched->m_recipient_key_id, session_key_grant.m_payload_suite, session_key_grant.m_payload_key_id, session_key_grant.m_key_context, session_key_grant.m_key_envelope_suite, error_code);
   byte_vector payload_key;
   if (hybrid || p256) {
-    const auto open = p256 ? envelope_provider::rstream_webtty_p256_open : envelope_provider::rstream_webtty_xwing_open;
+    const auto open = p256 ? crypto_provider::rstream_webtty_p256_open : crypto_provider::rstream_webtty_xwing_open;
     payload_key.resize(payload_key_size);
-    if (!open(envelope_provider::read(normalized_identity.m_private_key), envelope_provider::read(matched->m_encapsulated_key), envelope_provider::read(info), envelope_provider::read(aad), envelope_provider::read(matched->m_wrapped_key), envelope_provider::write(payload_key))) {
+    if (!open(crypto_provider::read(normalized_identity.m_private_key), crypto_provider::read(matched->m_encapsulated_key), crypto_provider::read(info), crypto_provider::read(aad), crypto_provider::read(matched->m_wrapped_key), crypto_provider::write(payload_key))) {
       set_crypto_error(error_code);
     }
   }

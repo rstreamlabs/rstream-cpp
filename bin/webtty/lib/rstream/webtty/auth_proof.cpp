@@ -11,6 +11,7 @@
 #include <openssl/sha.h>
 #include <openssl/x509.h>
 
+#include "crypto_provider.hpp"
 #include "error.hpp"
 #include "webtty.hpp"
 
@@ -147,6 +148,8 @@ std::uint32_t key_envelope_suite_code(key_envelope_suite suite, std::error_code&
 std::uint32_t signature_suite_code(signature_suite suite, std::error_code& error_code)
 {
   switch (suite) {
+    case signature_suite::mldsa65_ecdsa_p384_sha512:
+      return 2;
     case signature_suite::ecdsa_p256_sha256:
       return 1;
     default:
@@ -345,11 +348,26 @@ evp_pkey_ptr parse_public_key_der(const byte_vector& der, std::error_code& error
   return key;
 }
 
+constexpr std::size_t composite_private_size    = 96;
+constexpr std::size_t composite_public_size     = 2049;
+constexpr std::size_t composite_signature_limit = 3413;
+
 void sign_digest(byte_vector& signature, const signing_identity& identity, const byte_vector& digest, std::error_code& error_code)
 {
   signature.clear();
   if (digest.size() != SHA256_DIGEST_LENGTH) {
     error_code = error::code::crypto_error;
+    return;
+  }
+  if (identity.m_public_key.size() == composite_public_size) {
+    signature.resize(composite_signature_limit);
+    const auto size = crypto_provider::rstream_webtty_composite_sign(crypto_provider::read(identity.m_private_key), crypto_provider::read(identity.m_public_key), crypto_provider::read(digest), crypto_provider::write(signature));
+    if (size <= 0 || static_cast<std::size_t>(size) > signature.size()) {
+      error_code = error::code::crypto_error;
+      signature.clear();
+      return;
+    }
+    signature.resize(static_cast<std::size_t>(size));
     return;
   }
   auto key = parse_private_key_der(identity.m_private_key, error_code);
@@ -376,6 +394,12 @@ void sign_digest(byte_vector& signature, const signing_identity& identity, const
 
 void verify_digest_signature(const byte_vector& public_key, const byte_vector& digest, const byte_vector& signature, std::error_code& error_code)
 {
+  if (public_key.size() == composite_public_size) {
+    if (!crypto_provider::rstream_webtty_composite_verify(crypto_provider::read(public_key), crypto_provider::read(digest), crypto_provider::read(signature))) {
+      error_code = error::code::crypto_error;
+    }
+    return;
+  }
   if (digest.size() != SHA256_DIGEST_LENGTH || signature.empty()) {
     error_code = error::code::crypto_error;
     return;
@@ -477,6 +501,17 @@ void hash_webtty_server_proof_transcript(byte_vector& dst, const server_proof_tr
   sha256(dst, canonical);
 }
 
+signature_suite signing_suite_for(const byte_vector& public_key)
+{
+  return public_key.size() == composite_public_size ? signature_suite::mldsa65_ecdsa_p384_sha512 : signature_suite::ecdsa_p256_sha256;
+}
+
+void sign_webtty_digest(byte_vector& signature, const signing_identity& identity, const byte_vector& digest, std::error_code& error_code)
+{
+  error_code.clear();
+  sign_digest(signature, identity, digest, error_code);
+}
+
 void generate_endpoint_identity(endpoint_identity& dst, std::error_code& error_code)
 {
   generate_endpoint_identity(dst, key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
@@ -484,9 +519,29 @@ void generate_endpoint_identity(endpoint_identity& dst, std::error_code& error_c
 
 void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, std::error_code& error_code)
 {
+  generate_endpoint_identity(dst, suite, signature_suite::ecdsa_p256_sha256, error_code);
+}
+
+void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, signature_suite signing, std::error_code& error_code)
+{
   error_code.clear();
   generate_e2e_identity(dst.m_encryption, suite, error_code);
   if (error_code) {
+    return;
+  }
+  if (signing == signature_suite::mldsa65_ecdsa_p384_sha512) {
+    byte_vector secret(composite_private_size);
+    if (!crypto_provider::rstream_webtty_composite_generate(crypto_provider::write(secret))) {
+      error_code = error::code::crypto_error;
+    }
+    else {
+      signing_identity_from_private_key(dst.m_signing, secret, error_code);
+    }
+    OPENSSL_cleanse(secret.data(), secret.size());
+    return;
+  }
+  if (signing != signature_suite::ecdsa_p256_sha256) {
+    error_code = error::code::crypto_error;
     return;
   }
   auto key = generate_p256_key(error_code);
@@ -504,6 +559,17 @@ void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite
 void signing_identity_from_private_key(signing_identity& dst, const byte_vector& private_key, std::error_code& error_code)
 {
   error_code.clear();
+  if (private_key.size() == composite_private_size) {
+    byte_vector public_key(composite_public_size);
+    if (!crypto_provider::rstream_webtty_composite_public(crypto_provider::read(private_key), crypto_provider::write(public_key))) {
+      error_code = error::code::crypto_error;
+      return;
+    }
+    dst.m_public_key  = std::move(public_key);
+    dst.m_private_key = private_key;
+    signing_key_id(dst.m_key_id, dst.m_public_key, error_code);
+    return;
+  }
   auto key = parse_private_key_der(private_key, error_code);
   if (error_code) {
     return;
@@ -523,8 +589,13 @@ void signing_key_id(byte_vector& dst, const byte_vector& public_key, std::error_
     error_code = error::code::crypto_error;
     return;
   }
-  auto key = parse_public_key_der(public_key, error_code);
-  if (error_code) {
+  if (public_key.size() == composite_public_size) {
+    if (!crypto_provider::rstream_webtty_composite_validate(crypto_provider::read(public_key))) {
+      error_code = error::code::crypto_error;
+      return;
+    }
+  }
+  else if (!parse_public_key_der(public_key, error_code)) {
     return;
   }
   sha256(dst, signing_key_id_domain, public_key);
@@ -559,12 +630,21 @@ void sign_webtty_server_proof_transcript(byte_vector& transcript_hash, byte_vect
   sign_digest(signature, identity, transcript_hash, error_code);
 }
 
-void verify_p256_der_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
+void verify_webtty_message(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
 {
   error_code.clear();
   byte_vector hash(SHA256_DIGEST_LENGTH);
   SHA256(data_ptr(message), message.size(), hash.data());
   verify_digest_signature(public_key, hash, signature, error_code);
+}
+
+void verify_p256_der_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
+{
+  if (signing_suite_for(public_key) != signature_suite::ecdsa_p256_sha256) {
+    error_code = error::code::crypto_error;
+    return;
+  }
+  verify_webtty_message(public_key, message, signature, error_code);
 }
 
 void verify_p256_sha256_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)

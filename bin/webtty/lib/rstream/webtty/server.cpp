@@ -194,7 +194,7 @@ void to_proto(rstream::webtty::protobuf::EndpointIdentity& dst, const endpoint_i
 {
   dst.set_signing_key_id(string_from_bytes(src.m_signing_key_id));
   dst.set_signing_public_key(string_from_bytes(src.m_signing_public_key));
-  dst.set_signature_suite(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
+  dst.set_signature_suite(static_cast<rstream::webtty::protobuf::SignatureSuite>(signing_suite_for(src.m_signing_public_key)));
   dst.set_encryption_key_id(string_from_bytes(src.m_encryption_key_id));
   dst.set_encryption_public_key(string_from_bytes(src.m_encryption_public_key));
   dst.set_key_envelope_suite(static_cast<rstream::webtty::protobuf::KeyEnvelopeSuite>(src.m_key_envelope_suite));
@@ -1733,7 +1733,7 @@ void server::impl::session::do_send_server_hello()
   transcript.m_auth_requirement         = m_settings.m_require_client_proof ? auth_requirement::client_proof : auth_requirement::none;
   transcript.m_payload_suites           = {payload_suite_for(public_identity.m_key_envelope_suite)};
   transcript.m_key_envelope_suites      = {public_identity.m_key_envelope_suite};
-  transcript.m_signature_suites         = {signature_suite::ecdsa_p256_sha256};
+  transcript.m_signature_suites         = {signing_suite_for(public_identity.m_signing_public_key)};
   byte_vector transcript_hash;
   byte_vector signature;
   std::error_code error_code;
@@ -1749,7 +1749,7 @@ void server::impl::session::do_send_server_hello()
   to_proto(*hello->mutable_server_identity(), public_identity);
   hello->add_payload_suites(static_cast<rstream::webtty::protobuf::PayloadCipherSuite>(transcript.m_payload_suites.front()));
   hello->add_key_envelope_suites(static_cast<rstream::webtty::protobuf::KeyEnvelopeSuite>(public_identity.m_key_envelope_suite));
-  hello->add_signature_suites(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
+  hello->add_signature_suites(static_cast<rstream::webtty::protobuf::SignatureSuite>(transcript.m_signature_suites.front()));
   hello->set_auth_requirement(m_settings.m_require_client_proof ? rstream::webtty::protobuf::AUTH_REQUIREMENT_CLIENT_PROOF : rstream::webtty::protobuf::AUTH_REQUIREMENT_NONE);
   if (!m_settings.m_workspace_id.empty()) {
     hello->mutable_workspace_id()->set_value(m_settings.m_workspace_id);
@@ -1762,7 +1762,7 @@ void server::impl::session::do_send_server_hello()
   }
   hello->set_session_id(m_session_id);
   auto proof = hello->mutable_server_proof();
-  proof->set_signature_suite(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
+  proof->set_signature_suite(static_cast<rstream::webtty::protobuf::SignatureSuite>(transcript.m_signature_suites.front()));
   proof->set_signing_key_id(string_from_bytes(public_identity.m_signing_key_id));
   proof->set_transcript_hash(string_from_bytes(transcript_hash));
   proof->set_signature(string_from_bytes(signature));
@@ -2275,6 +2275,13 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
     return error::code::client_proof_invalid;
   }
   auto client_public_key = bytes_from_string(proof.signing_public_key());
+  const auto suite       = signing_suite_for(client_public_key);
+  byte_vector expected_id;
+  std::error_code key_error;
+  signing_key_id(expected_id, client_public_key, key_error);
+  if (key_error || client_key_id != expected_id || suite != signing_suite_for(m_settings.m_endpoint_identity->m_signing.m_public_key) || static_cast<signature_suite>(proof.signature_suite()) != suite) {
+    return error::code::client_proof_invalid;
+  }
   auto credential        = proof.has_credential() ? bytes_from_string(proof.credential().value()) : byte_vector{};
   auto it                = m_settings.m_authorized_client_signing_keys.find(string_from_bytes(client_key_id));
   byte_vector authorized_public_key;
@@ -2318,7 +2325,7 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
     return error::code::client_proof_invalid;
   }
   auto now = std::chrono::system_clock::now();
-  if (expires_at < now || issued_at > now + std::chrono::seconds(5) || expires_at - issued_at > std::chrono::seconds(30)) {
+  if (expires_at <= issued_at || expires_at <= now || issued_at > now + std::chrono::seconds(5) || expires_at - issued_at > std::chrono::seconds(30)) {
     m_logger->debug("WebTTY client proof rejected: proof time window is invalid [issued_at: {}, expires_at: {}]",
                     proof.issued_at(),
                     proof.expires_at());

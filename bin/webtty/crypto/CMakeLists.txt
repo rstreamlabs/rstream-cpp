@@ -24,7 +24,7 @@ add_custom_command(
   OUTPUT "${archive}"
   COMMAND "${RSTREAM_CARGO}" build ${cargo_options}
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-  DEPENDS Cargo.lock Cargo.toml src/lib.rs
+  DEPENDS Cargo.lock Cargo.toml src/lib.rs src/composite.rs
   VERBATIM)
 add_custom_target(rstream-build-webtty-crypto DEPENDS "${archive}")
 add_library(rstream-webtty-crypto STATIC IMPORTED GLOBAL)

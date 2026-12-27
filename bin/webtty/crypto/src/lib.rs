@@ -4,6 +4,8 @@
 //! The caller owns all buffers. Inputs must stay readable and destinations
 //! must be writable and disjoint for the duration of a call.
 
+mod composite;
+
 use hpke::aead::AesGcm256;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::XWingRejectNonContrib as XWing;

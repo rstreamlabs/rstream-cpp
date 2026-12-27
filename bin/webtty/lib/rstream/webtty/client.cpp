@@ -1526,7 +1526,7 @@ std::error_code client::impl::verify_server_hello(const rstream::webtty::protobu
       || hello.payload_suites_size() != 1 || static_cast<payload_cipher_suite>(hello.payload_suites(0)) != payload_suite_for(expected.m_key_envelope_suite)
       || hello.key_envelope_suites_size() != 1 || hello.key_envelope_suites(0) != actual.key_envelope_suite()
       || static_cast<key_envelope_suite>(actual.key_envelope_suite()) != expected.m_key_envelope_suite
-      || hello.signature_suites_size() != 1 || hello.signature_suites(0) != protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256
+      || hello.signature_suites_size() != 1 || static_cast<signature_suite>(hello.signature_suites(0)) != signing_suite_for(expected.m_signing_public_key)
       || actual.signature_suite() != hello.signature_suites(0) || hello.server_proof().signature_suite() != actual.signature_suite()
       || hello.server_proof().signing_key_id() != actual.signing_key_id()
       || (hello.auth_requirement() != protobuf::AUTH_REQUIREMENT_NONE && hello.auth_requirement() != protobuf::AUTH_REQUIREMENT_CLIENT_PROOF)) {
@@ -1582,6 +1582,10 @@ std::error_code client::impl::add_client_proof(rstream::webtty::protobuf::Open& 
   if (!hello.has_server_identity()) {
     return error::code::server_proof_invalid;
   }
+  const auto suite = signing_suite_for(m_settings.m_endpoint_identity->m_signing.m_public_key);
+  if (suite != static_cast<signature_suite>(hello.server_identity().signature_suite())) {
+    return error::code::server_proof_invalid;
+  }
   auto issued_at  = utc_now_rfc3339();
   auto expires_at = add_seconds_rfc3339(issued_at, 30);
   client_proof_transcript transcript;
@@ -1630,7 +1634,7 @@ std::error_code client::impl::add_client_proof(rstream::webtty::protobuf::Open& 
   }
   proof->set_signing_key_id(string_from_bytes(m_settings.m_endpoint_identity->m_signing.m_key_id));
   proof->set_signing_public_key(string_from_bytes(m_settings.m_endpoint_identity->m_signing.m_public_key));
-  proof->set_signature_suite(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
+  proof->set_signature_suite(static_cast<rstream::webtty::protobuf::SignatureSuite>(suite));
   proof->set_transcript_hash(string_from_bytes(transcript_hash));
   proof->set_signature(string_from_bytes(signature));
   proof->set_issued_at(issued_at);
