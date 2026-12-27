@@ -88,6 +88,7 @@
 #include "detail/convert.hpp"
 #include "detail/process.hpp"
 #include "error.hpp"
+#include "negotiation.hpp"
 #include "stream.hpp"
 #include "webtty.hpp"
 
@@ -667,7 +668,9 @@ class RSTREAM_GNUC_INTERNAL server::impl::session : public std::enable_shared_fr
 
   boost::asio::strand<executor_type> m_strand;
 
-  const settings_server m_settings;
+  settings_server m_settings;
+  rstream::webtty::protobuf::CryptoOffer m_offer;
+  rstream::webtty::protobuf::CryptoSelection m_selection;
 
   socket_type m_socket;
 
@@ -1700,7 +1703,11 @@ void server::impl::session::do_open()
     on_error(error::code::client_proof_required);
     return;
   }
-  if (m_settings.m_endpoint_identity) {
+  if (const auto ec = plan_session(m_settings, m_offer)) {
+    on_error(ec);
+    return;
+  }
+  if (m_settings.m_endpoint_identity && !m_offer.suites_size()) {
     do_send_server_hello();
   }
   do_read_incoming_message();
@@ -1722,6 +1729,10 @@ void server::impl::session::do_send_server_hello()
   auto public_identity    = public_endpoint_identity(*m_settings.m_endpoint_identity);
   m_server_signing_key_id = bytes_to_hex(public_identity.m_signing_key_id);
   server_proof_transcript transcript;
+  if (m_selection.has_client()) {
+    transcript.m_protocol_version = protocol_version::webtty_2;
+    transcript.m_negotiation_hash = negotiation_digest(m_selection);
+  }
   transcript.m_transport                = transport_string(m_protocol_type);
   transcript.m_workspace_id             = m_settings.m_workspace_id;
   transcript.m_project_id               = m_settings.m_project_id;
@@ -1744,7 +1755,10 @@ void server::impl::session::do_send_server_hello()
   }
   rstream::webtty::protobuf::Message message;
   auto hello = message.mutable_server_hello();
-  hello->set_protocol_version(rstream::webtty::protobuf::PROTOCOL_VERSION_WEBTTY_1);
+  hello->set_protocol_version(static_cast<protobuf::ProtocolVersion>(transcript.m_protocol_version));
+  if (m_selection.has_client()) {
+    *hello->mutable_selection() = m_selection;
+  }
   hello->set_session_nonce(string_from_bytes(m_server_nonce));
   to_proto(*hello->mutable_server_identity(), public_identity);
   hello->add_payload_suites(static_cast<rstream::webtty::protobuf::PayloadCipherSuite>(transcript.m_payload_suites.front()));
@@ -2337,6 +2351,12 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
   }
   auto server_public = public_endpoint_identity(*m_settings.m_endpoint_identity);
   client_proof_transcript transcript;
+  if (m_selection.has_client()) {
+    transcript.m_protocol_version = protocol_version::webtty_2;
+    transcript.m_negotiation_hash = negotiation_digest(m_selection);
+  }
+  transcript.m_client_browser_id        = string_from_value(proof.browser_id());
+  transcript.m_client_device_id         = string_from_value(proof.device_id());
   transcript.m_transport                = transport_string(m_protocol_type);
   transcript.m_workspace_id             = m_settings.m_workspace_id;
   transcript.m_project_id               = m_settings.m_project_id;
@@ -2421,7 +2441,17 @@ void server::impl::session::on_read_incoming_message(const rstream::webtty::prot
     error_code = error::code::unexpected_message;
   }
   else {
-    if (message_type == payload_type::kOpen) {
+    if (message_type == payload_type::kClientHello) {
+      error_code = accept_offer(m_settings, m_offer, message.client_hello(), m_selection);
+      if (!error_code) {
+        do_send_server_hello();
+        do_read_messages = true;
+      }
+    }
+    else if (message_type == payload_type::kOpen && ((m_offer.suites_size() && !m_selection.has_client()) || (m_settings.m_keyring && !m_settings.m_keyring->active()))) {
+      error_code = error::code::protocol_error;
+    }
+    else if (message_type == payload_type::kOpen) {
       protocol::config protocol_config;
       detail::convert(protocol_config, message.open().config());
       error_code = verify_client_proof(message.open());
@@ -2727,7 +2757,7 @@ bool server::impl::session::is_message_expected(state state, const rstream::webt
 {
   using payload_type                                                                               = rstream::webtty::protobuf::Message::PayloadCase;
   static const std::map<server::impl::session::state, std::set<payload_type>> compatibility_matrix = {
-      {state::connecting, {payload_type::kOpen}},
+      {state::connecting, {payload_type::kOpen, payload_type::kClientHello}},
       {state::connected, {payload_type::kData, payload_type::kParameter, payload_type::kError, payload_type::kHeartbeat, payload_type::kTerminate}},
       {state::disconnecting, {payload_type::kData, payload_type::kParameter, payload_type::kError, payload_type::kHeartbeat, payload_type::kTerminate}},
   };

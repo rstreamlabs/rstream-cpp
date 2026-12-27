@@ -243,9 +243,33 @@ class identity_keyring {
     return m_history.size() > previous.m_history.size() && m_history[previous.m_history.size() - 1].m_digest == previous.m_history.back().m_digest && head.m_from <= at && (head.m_until == 0 || active(at));
   }
 
+  std::string id() const
+  {
+    return base64url_encode(m_history.front().m_signing.m_key_id);
+  }
+
   std::string fingerprint() const
   {
     return base64url_encode(m_history.back().m_digest);
+  }
+
+  std::shared_ptr<const endpoint_keyring> active_keys() const
+  {
+    auto keys          = std::make_shared<endpoint_keyring>();
+    const auto& g      = m_history.back();
+    keys->m_not_before = g.m_from;
+    keys->m_not_after  = g.m_until;
+    if (m_usage != "webtty" || !keys->active()) {
+      throw std::runtime_error("no active WebTTY keyring");
+    }
+    for (const auto& suite : crypto_suites()) {
+      const auto* signing   = g.signer(suite.m_signature);
+      const auto encryption = g.m_encryption.find(suite.m_envelope);
+      if (signing && encryption != g.m_encryption.end()) {
+        keys->m_identities.emplace(suite.m_id, endpoint_identity{encryption->second, *signing});
+      }
+    }
+    return keys;
   }
 
   endpoint_identity endpoint(std::uint64_t at, const std::vector<crypto_policy>& policies = {}) const

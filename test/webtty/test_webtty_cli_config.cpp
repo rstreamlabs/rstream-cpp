@@ -65,7 +65,7 @@ static rstream::webtty::endpoint_identity test_endpoint_identity()
 {
   rstream::webtty::endpoint_identity identity;
   std::error_code error_code;
-  rstream::webtty::generate_endpoint_identity(identity, error_code);
+  rstream::webtty::generate_endpoint_identity(identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   return identity;
 }

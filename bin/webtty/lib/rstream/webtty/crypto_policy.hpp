@@ -9,27 +9,6 @@
 namespace rstream {
 namespace webtty {
 
-enum class crypto_suite_id : std::uint32_t {
-  x25519_p256      = 1,
-  p256_p256        = 2,
-  xwing_p256       = 3,
-  xwing_composite  = 4,
-  x25519_composite = 5,
-  p256_composite   = 6
-};
-
-enum class post_quantum_policy {
-  preferred,
-  required,
-  disabled
-};
-
-struct crypto_policy {
-  post_quantum_policy m_key_exchange   = post_quantum_policy::preferred;
-  post_quantum_policy m_authentication = post_quantum_policy::preferred;
-  std::optional<std::vector<crypto_suite_id>> m_suites;
-};
-
 struct crypto_suite {
   crypto_suite_id m_id;
   key_envelope_suite m_envelope;

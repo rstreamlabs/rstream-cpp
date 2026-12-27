@@ -41,6 +41,11 @@ To sign client proof, select the local identity with `--identity`,
 `client_identity` in the known-server entry. A named identity resolves
 under `~/.rstream/webtty/identities`.
 
+For [suite selection](../../../../docs/013-webtty.md#suite-selection)
+use `--keyring` for the local private file and `--known-server-keyring`
+for the verified public history of the peer. Keep these options separate
+from fixed identity files and registered server enrollment.
+
 ## Use a registered server
 
 Use the [registered server workflow](https://rstream.io/docs/webtty/registered-servers)

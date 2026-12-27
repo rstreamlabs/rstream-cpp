@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -96,6 +97,11 @@ struct server_runtime_config {
   std::optional<std::string> m_identity;
   std::optional<std::string> m_identity_file;
   std::optional<std::string> m_authorized_clients_file;
+  std::optional<std::string> m_keyring;
+  std::optional<std::string> m_authorized_client_keyring;
+  std::optional<std::string> m_key_exchange;
+  std::optional<std::string> m_authentication;
+  std::optional<std::string> m_crypto_suites;
   std::map<std::string, std::string> m_labels;
 };
 
@@ -493,7 +499,7 @@ inline endpoint_identity load_identity_json(const std::string& raw, const std::s
   }
 }
 
-inline endpoint_identity load_identity_file(const std::string& raw_path)
+inline std::string read_identity_file(const std::string& raw_path)
 {
   auto path = expand_path(raw_path);
   std::ifstream file(path);
@@ -511,7 +517,62 @@ inline endpoint_identity load_identity_file(const std::string& raw_path)
   if (!file.eof() || file.bad()) {
     throw std::runtime_error("failed to read WebTTY identity file");
   }
-  return load_identity_json(raw, "WebTTY identity file");
+  return raw;
+}
+
+inline endpoint_identity load_identity_file(const std::string& raw_path)
+{
+  return load_identity_json(read_identity_file(raw_path), "WebTTY identity file");
+}
+
+inline identity_keyring load_keyring(const std::string& raw_path, bool secrets)
+{
+  const auto path   = expand_path(raw_path);
+  const auto status = std::filesystem::symlink_status(path);
+  if (!std::filesystem::is_regular_file(status)) {
+    throw std::runtime_error("expected a regular WebTTY keyring file");
+  }
+#ifndef _WIN32
+  const auto shared = std::filesystem::perms::group_all | std::filesystem::perms::others_all;
+  if (secrets && (status.permissions() & shared) != std::filesystem::perms::none) {
+    throw std::runtime_error("WebTTY private keyring must be accessible only to its owner");
+  }
+#endif
+  try {
+    return identity_keyring::parse(parse_identity_document(read_identity_file(path)), secrets);
+  }
+  catch (const nlohmann::json::exception&) {
+    throw std::runtime_error("failed to parse WebTTY keyring");
+  }
+}
+
+inline std::optional<crypto_policy> runtime_crypto_policy(const std::string& exchange, const std::string& authentication, const std::string& suites)
+{
+  if (exchange.empty() && authentication.empty() && suites.empty()) {
+    return std::nullopt;
+  }
+  crypto_policy policy;
+  policy.m_key_exchange   = parse_post_quantum_policy(exchange);
+  policy.m_authentication = parse_post_quantum_policy(authentication);
+  if (!suites.empty()) {
+    policy.m_suites.emplace();
+    std::istringstream input(suites);
+    std::string part;
+    while (std::getline(input, part, ',')) {
+      std::uint32_t id = 0;
+      const auto end   = part.data() + part.size();
+      auto result      = std::from_chars(part.data(), end, id);
+      if (result.ec != std::errc{} || result.ptr != end || std::to_string(id) != part) {
+        throw std::runtime_error("invalid WebTTY suite ID");
+      }
+      policy.m_suites->push_back(static_cast<crypto_suite_id>(id));
+    }
+    std::error_code ec;
+    if (suites.back() == ',' || !select_crypto_suite(*policy.m_suites, *policy.m_suites, {policy}, ec)) {
+      throw std::runtime_error("invalid or incompatible WebTTY crypto suites");
+    }
+  }
+  return policy;
 }
 
 inline void write_identity_file(const std::string& raw_path, const endpoint_identity& identity)
@@ -931,11 +992,16 @@ inline server_runtime_config load_server_runtime_config(const std::string& raw_p
   }
   auto e2e = root["e2e"];
   if (e2e) {
-    ensure_known_fields(e2e, {"enabled", "identity", "identityFile", "authorizedClientsFile"}, "runtime config e2e");
+    ensure_known_fields(e2e, {"enabled", "identity", "identityFile", "authorizedClientsFile", "keyring", "authorizedClientKeyring", "keyExchange", "authentication", "cryptoSuites"}, "runtime config e2e");
     config.m_e2e                     = yaml_bool(e2e, "enabled");
     config.m_identity                = yaml_string(e2e, "identity");
     config.m_identity_file           = yaml_string(e2e, "identityFile");
     config.m_authorized_clients_file = yaml_string(e2e, "authorizedClientsFile");
+    config.m_keyring                   = yaml_string(e2e, "keyring");
+    config.m_authorized_client_keyring = yaml_string(e2e, "authorizedClientKeyring");
+    config.m_key_exchange              = yaml_string(e2e, "keyExchange");
+    config.m_authentication            = yaml_string(e2e, "authentication");
+    config.m_crypto_suites             = yaml_string(e2e, "cryptoSuites");
   }
   if (config.m_web && !*config.m_web && (config.m_server_id || config.m_server_enrollment)) {
     throw std::runtime_error("serverId and serverEnrollment imply rstream mode");

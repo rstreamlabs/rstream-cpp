@@ -56,6 +56,11 @@ options:
   --auth-token-file=ARG      read local WebTTY bearer token from file
   --e2e                      require end-to-end encrypted WebTTY terminal content
   --identity=ARG             named local WebTTY client identity
+  --keyring=ARG               private WebTTY keyring for authenticated negotiation
+  --key-exchange=ARG          post-quantum key exchange (preferred, required, disabled)
+  --authentication=ARG        post-quantum authentication (preferred, required, disabled)
+  --crypto-suites=ARG         comma-separated WebTTY suite IDs
+  --known-server-keyring=ARG  trusted public WebTTY server keyring
   --identity-file=ARG        local WebTTY client identity file
   --client-credential-file=ARG local WebTTY client credential file
   --known-server=ARG         local known WebTTY server name
@@ -358,14 +363,29 @@ int run(int argc, char** argv)
       rstream::webtty::protocol::parse_username(config.m_protocol_config.m_username, username.asString());
     }
   }
+  const auto crypto_option = [&](const std::string& name) -> std::string {
+    const auto& value = args.at(name);
+    if (!value) {
+      return {};
+    }
+    if (value.asString().empty()) {
+      throw std::runtime_error(name + " requires a value");
+    }
+    return value.asString();
+  };
+  auto known_server_keyring    = crypto_option("--known-server-keyring");
+  auto keyring                 = crypto_option("--keyring");
+  auto key_exchange            = crypto_option("--key-exchange");
+  auto authentication          = crypto_option("--authentication");
+  auto crypto_suites           = crypto_option("--crypto-suites");
   const bool e2e_requested     = args.at("--e2e").asBool();
   auto identity_name           = args.at("--identity") ? args.at("--identity").asString() : "";
   auto identity_file           = args.at("--identity-file") ? args.at("--identity-file").asString() : "";
   auto client_credential_file  = args.at("--client-credential-file") ? args.at("--client-credential-file").asString() : "";
   auto known_server_name       = args.at("--known-server") ? args.at("--known-server").asString() : "";
   auto known_servers_file      = args.at("--known-servers-file") ? args.at("--known-servers-file").asString() : "";
-  auto known_server_resolution = read_known_server_resolution(args.at("--known-server-key"), known_servers_file, known_server_name, args.at("--uri").asString(), e2e_requested);
-  if (discovered && discovered->m_requires_known_server && (known_server_resolution.m_recipients.empty() || known_server_resolution.m_endpoint_identities.empty())) {
+  auto known_server_resolution = read_known_server_resolution(args.at("--known-server-key"), known_servers_file, known_server_name, args.at("--uri").asString(), e2e_requested && keyring.empty());
+  if (discovered && discovered->m_requires_known_server && known_server_keyring.empty() && (known_server_resolution.m_recipients.empty() || known_server_resolution.m_endpoint_identities.empty())) {
     throw std::runtime_error("WebTTY server requires authenticated E2E; configure its known endpoint identity locally");
   }
   rstream::webtty::settings_client settings = {
@@ -397,6 +417,14 @@ int run(int argc, char** argv)
   if (identity_file.empty() && !known_server_resolution.m_client_identity.empty()) {
     identity_file = rstream::webtty::cli::default_identity_path(known_server_resolution.m_client_identity);
   }
+  settings.m_crypto_policy = rstream::webtty::cli::runtime_crypto_policy(key_exchange, authentication, crypto_suites);
+  if (!keyring.empty() || !known_server_keyring.empty()) {
+    if (keyring.empty() || known_server_keyring.empty() || !env_identity.empty() || !identity_file.empty() || !known_server_resolution.m_recipients.empty() || !client_credential_file.empty()) {
+      throw std::runtime_error("WebTTY negotiation requires a private keyring and trusted server keyring without fixed identities");
+    }
+    settings.m_keyring        = rstream::webtty::cli::load_keyring(keyring, true).active_keys();
+    settings.m_server_keyring = rstream::webtty::cli::load_keyring(known_server_keyring, false).active_keys();
+  }
   if (!env_identity.empty()) {
     settings.m_endpoint_identity = rstream::webtty::cli::load_identity_json(env_identity, rstream::webtty::cli::identity_env);
   }
@@ -412,6 +440,9 @@ int run(int argc, char** argv)
   }
   if (!known_server_resolution.m_endpoint_identities.empty()) {
     settings.m_expected_server_identity = known_server_resolution.m_endpoint_identities.front();
+  }
+  if (settings.m_crypto_policy && !settings.m_expected_server_identity && !settings.m_server_keyring) {
+    throw std::runtime_error("WebTTY cryptographic policy requires a trusted server identity");
   }
   if (settings.m_expected_server_identity && !settings.m_endpoint_identity) {
     throw std::runtime_error("WebTTY server requires authenticated E2E; pass --identity, --identity-file, RSTREAM_WEBTTY_IDENTITY, RSTREAM_WEBTTY_IDENTITY_FILE, or set client_identity in the known server entry");

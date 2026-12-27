@@ -7,6 +7,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -58,8 +59,30 @@ constexpr payload_cipher_suite payload_suite_for(key_envelope_suite suite)
   }
 }
 
+enum class crypto_suite_id : std::uint32_t {
+  x25519_p256      = 1,
+  p256_p256        = 2,
+  xwing_p256       = 3,
+  xwing_composite  = 4,
+  x25519_composite = 5,
+  p256_composite   = 6
+};
+
+enum class post_quantum_policy {
+  preferred,
+  required,
+  disabled
+};
+
+struct crypto_policy {
+  post_quantum_policy m_key_exchange   = post_quantum_policy::preferred;
+  post_quantum_policy m_authentication = post_quantum_policy::preferred;
+  std::optional<std::vector<crypto_suite_id>> m_suites;
+};
+
 enum class protocol_version {
-  webtty_1 = 1
+  webtty_1 = 1,
+  webtty_2 = 2
 };
 
 enum class signature_suite {
@@ -106,6 +129,9 @@ struct encrypted_payload {
 };
 
 struct client_proof_transcript {
+  std::string m_client_device_id;
+  std::string m_client_browser_id;
+  byte_vector m_negotiation_hash;
   protocol_version m_protocol_version = protocol_version::webtty_1;
   std::string m_transport;
   std::string m_workspace_id;
@@ -130,6 +156,7 @@ struct client_proof_transcript {
 };
 
 struct server_proof_transcript {
+  byte_vector m_negotiation_hash;
   protocol_version m_protocol_version = protocol_version::webtty_1;
   std::string m_transport;
   std::string m_workspace_id;
@@ -206,6 +233,14 @@ struct endpoint_identity_public {
   byte_vector m_signing_key_id;
   byte_vector m_signing_public_key;
   key_envelope_suite m_key_envelope_suite = key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm;
+};
+
+struct endpoint_keyring {
+  std::uint64_t m_not_before = 0;
+  std::uint64_t m_not_after  = 0;
+  std::map<crypto_suite_id, endpoint_identity> m_identities;
+
+  bool active() const;
 };
 
 struct e2e_recipient {
@@ -367,6 +402,9 @@ struct settings_client {
   boost::optional<endpoint_identity_public> m_expected_server_identity = boost::none;
   byte_vector m_client_credential                                      = {};
   std::string m_client_principal_id                                    = {};
+  std::optional<crypto_policy> m_crypto_policy;
+  std::shared_ptr<const endpoint_keyring> m_keyring;
+  std::shared_ptr<const endpoint_keyring> m_server_keyring;
 };
 
 struct settings_server {
@@ -387,6 +425,8 @@ struct settings_server {
   std::string m_workspace_id                                                                                                                 = {};
   std::string m_project_id                                                                                                                   = {};
   std::string m_server_id                                                                                                                    = {};
+  std::optional<crypto_policy> m_crypto_policy;
+  std::shared_ptr<const endpoint_keyring> m_keyring;
 };
 
 struct terminal_size {

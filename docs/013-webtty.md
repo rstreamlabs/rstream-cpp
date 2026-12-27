@@ -73,6 +73,22 @@ Verify the signing key and encryption key together when enrolling a peer.
 The P-256 envelope format allows interoperability with restricted peers.
 It does not establish FIPS validation of the native executable.
 
+## Suite selection
+
+A newly generated standard endpoint uses X-Wing and composite signatures.
+For a fixed identity, both endpoints must use matching algorithms. Use
+`--keyring` to negotiate among several provisioned keys. The server
+takes the trusted operator history in `--authorized-client-keyring`.
+The client takes the verified server history in `--known-server-keyring`.
+Each side checks the active generation at handshake time.
+
+Use `--key-exchange` and `--authentication` to set independent constraints.
+`required` requires the hybrid mechanism, `disabled` allows only the classical
+mechanism and `preferred` ranks hybrid choices first. Use `--crypto-suites=4,3`
+to allow X-Wing with either signature type when both keys are provisioned.
+Both endpoints authenticate the offers and selection. An incompatible
+policy or invalid proof stops the connection before command execution.
+
 ## Client and server configuration
 
 | Role | Reference |

@@ -683,9 +683,9 @@ static void check_websocket_server_e2e_forwards_stdin_and_closes_normally()
   std::error_code error_code;
   rstream::webtty::endpoint_identity server_identity;
   rstream::webtty::endpoint_identity client_identity;
-  rstream::webtty::generate_endpoint_identity(server_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(server_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
-  rstream::webtty::generate_endpoint_identity(client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   rstream::webtty::e2e_payload_crypto_config crypto_config;
   crypto_config.m_payload_key    = rstream::webtty::byte_vector(32, 0x33);
@@ -752,9 +752,9 @@ static void check_websocket_server_e2e_accepts_client_credential_verifier()
   std::error_code error_code;
   rstream::webtty::endpoint_identity server_identity;
   rstream::webtty::endpoint_identity client_identity;
-  rstream::webtty::generate_endpoint_identity(server_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(server_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
-  rstream::webtty::generate_endpoint_identity(client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   const auto credential = std::string("{\"type\":\"test.workspace.credential\",\"v\":1}");
   auto verifier         = [client_identity, credential](const rstream::webtty::byte_vector& client_key_id,
@@ -803,9 +803,9 @@ static void check_websocket_server_logs_audit_fields_for_authenticated_e2e_sessi
   std::error_code error_code;
   rstream::webtty::endpoint_identity server_identity;
   rstream::webtty::endpoint_identity client_identity;
-  rstream::webtty::generate_endpoint_identity(server_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(server_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
-  rstream::webtty::generate_endpoint_identity(client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   rstream::webtty::e2e_payload_crypto_config crypto_config;
   crypto_config.m_payload_key    = rstream::webtty::byte_vector(32, 0x43);
@@ -883,9 +883,9 @@ static void check_websocket_server_e2e_rejects_missing_client_proof()
   std::error_code error_code;
   rstream::webtty::endpoint_identity server_identity;
   rstream::webtty::endpoint_identity client_identity;
-  rstream::webtty::generate_endpoint_identity(server_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(server_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
-  rstream::webtty::generate_endpoint_identity(client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   rstream::webtty::e2e_payload_crypto_config crypto_config;
   crypto_config.m_payload_key    = rstream::webtty::byte_vector(32, 0x34);
@@ -910,9 +910,9 @@ static void check_websocket_server_e2e_rejects_expired_client_proof()
   std::error_code error_code;
   rstream::webtty::endpoint_identity server_identity;
   rstream::webtty::endpoint_identity client_identity;
-  rstream::webtty::generate_endpoint_identity(server_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(server_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
-  rstream::webtty::generate_endpoint_identity(client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   rstream::webtty::e2e_payload_crypto_config crypto_config;
   crypto_config.m_payload_key    = rstream::webtty::byte_vector(32, 0x35);
@@ -940,11 +940,11 @@ static void check_websocket_server_e2e_rejects_unauthorized_client_proof()
   rstream::webtty::endpoint_identity server_identity;
   rstream::webtty::endpoint_identity authorized_client_identity;
   rstream::webtty::endpoint_identity denied_client_identity;
-  rstream::webtty::generate_endpoint_identity(server_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(server_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
-  rstream::webtty::generate_endpoint_identity(authorized_client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(authorized_client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
-  rstream::webtty::generate_endpoint_identity(denied_client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(denied_client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   rstream::webtty::e2e_payload_crypto_config crypto_config;
   crypto_config.m_payload_key    = rstream::webtty::byte_vector(32, 0x36);

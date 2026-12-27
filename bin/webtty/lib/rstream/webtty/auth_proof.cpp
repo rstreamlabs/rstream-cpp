@@ -13,6 +13,7 @@
 
 #include "crypto_provider.hpp"
 #include "error.hpp"
+#include "negotiation.hpp"
 #include "webtty.hpp"
 
 namespace rstream {
@@ -161,6 +162,8 @@ std::uint32_t signature_suite_code(signature_suite suite, std::error_code& error
 std::uint32_t protocol_version_code(protocol_version version, std::error_code& error_code)
 {
   switch (version) {
+    case protocol_version::webtty_2:
+      return 2;
     case protocol_version::webtty_1:
       return 1;
     default:
@@ -445,6 +448,27 @@ byte_vector p256_p1363_signature_to_der(const byte_vector& signature)
 
 }  // namespace
 
+byte_vector negotiation_digest(const protobuf::CryptoSelection& selection)
+{
+  byte_vector data;
+  append_length_prefixed(data, std::string("rstream-webtty-negotiation-v2"));
+  for (const auto* offer : {&selection.client(), &selection.server()}) {
+    for (const auto* values : {&offer->versions(), &offer->suites()}) {
+      append_uint32(data, static_cast<std::uint32_t>(values->size()));
+      for (const auto id : *values) {
+        append_uint32(data, id);
+      }
+    }
+    append_length_prefixed(data, offer->key_exchange());
+    append_length_prefixed(data, offer->authentication());
+    append_length_prefixed(data, offer->challenge());
+  }
+  append_uint32(data, selection.suite());
+  byte_vector digest;
+  sha256(digest, data);
+  return digest;
+}
+
 void hash_webtty_client_proof_transcript(byte_vector& dst, const client_proof_transcript& transcript, std::error_code& error_code)
 {
   dst.clear();
@@ -471,6 +495,11 @@ void hash_webtty_client_proof_transcript(byte_vector& dst, const client_proof_tr
   append_length_prefixed(canonical, transcript.m_client_credential_hash);
   append_length_prefixed_string(canonical, transcript.m_issued_at);
   append_length_prefixed_string(canonical, transcript.m_expires_at);
+  if (transcript.m_protocol_version == protocol_version::webtty_2) {
+    append_length_prefixed(canonical, transcript.m_negotiation_hash);
+    append_length_prefixed_string(canonical, transcript.m_client_device_id);
+    append_length_prefixed_string(canonical, transcript.m_client_browser_id);
+  }
   if (error_code) {
     return;
   }
@@ -495,6 +524,9 @@ void hash_webtty_server_proof_transcript(byte_vector& dst, const server_proof_tr
   append_payload_suites(canonical, transcript.m_payload_suites, error_code);
   append_key_envelope_suites(canonical, transcript.m_key_envelope_suites, error_code);
   append_signature_suites(canonical, transcript.m_signature_suites, error_code);
+  if (transcript.m_protocol_version == protocol_version::webtty_2) {
+    append_length_prefixed(canonical, transcript.m_negotiation_hash);
+  }
   if (error_code) {
     return;
   }
@@ -514,7 +546,7 @@ void sign_webtty_digest(byte_vector& signature, const signing_identity& identity
 
 void generate_endpoint_identity(endpoint_identity& dst, std::error_code& error_code)
 {
-  generate_endpoint_identity(dst, key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
+  generate_endpoint_identity(dst, key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, signature_suite::mldsa65_ecdsa_p384_sha512, error_code);
 }
 
 void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, std::error_code& error_code)

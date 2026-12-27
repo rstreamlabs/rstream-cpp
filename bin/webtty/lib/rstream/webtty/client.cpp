@@ -73,6 +73,7 @@
 #include "detail/fifo_reader.hpp"
 #endif
 #include "error.hpp"
+#include "negotiation.hpp"
 #include "terminal.hpp"
 
 // clang-format off
@@ -480,7 +481,8 @@ class RSTREAM_GNUC_INTERNAL client::impl : public std::enable_shared_from_this<i
 
   const config m_config;
 
-  const settings_client m_settings;
+  settings_client m_settings;
+  protobuf::CryptoOffer m_offer;
 
   state m_state;
 
@@ -982,9 +984,24 @@ void client::impl::do_open()
     on_error(error::code::client_identity_required);
     return;
   }
-  if (m_settings.m_expected_server_identity && !m_server_hello) {
-    do_read_incoming_message();
-    return;
+  if (!m_server_hello) {
+    if (const auto ec = plan_session(m_settings, m_offer)) {
+      on_error(ec);
+      return;
+    }
+    if (m_offer.suites_size()) {
+      protobuf::Message message;
+      auto* hello = message.mutable_client_hello();
+      hello->set_protocol_version(protobuf::PROTOCOL_VERSION_WEBTTY_2);
+      *hello->mutable_offer() = m_offer;
+      do_read_incoming_message();
+      do_send_message(message);
+      return;
+    }
+    if (m_settings.m_expected_server_identity) {
+      do_read_incoming_message();
+      return;
+    }
   }
   do_send_open(m_server_hello);
 }
@@ -1012,7 +1029,9 @@ void client::impl::do_send_open(const boost::optional<rstream::webtty::protobuf:
       on_error(error_code);
       return;
     }
-    if (m_settings.m_expected_server_identity && (grant.m_key_envelope_suite != m_settings.m_expected_server_identity->m_key_envelope_suite || grant.m_payload_suite != payload_suite_for(grant.m_key_envelope_suite))) {
+    if (m_settings.m_expected_server_identity && (grant.m_key_envelope_suite != m_settings.m_expected_server_identity->m_key_envelope_suite || grant.m_payload_suite != payload_suite_for(grant.m_key_envelope_suite) || std::none_of(grant.m_key_envelopes.begin(), grant.m_key_envelopes.end(), [&](const auto& envelope) {
+                                                    return envelope.m_recipient_key_id == m_settings.m_expected_server_identity->m_encryption_key_id;
+                                                  }))) {
       on_error(error::code::server_endpoint_identity_mismatch);
       return;
     }
@@ -1514,15 +1533,21 @@ void client::impl::on_read_incoming_data(const std::error_code& error_code)
 
 std::error_code client::impl::verify_server_hello(const rstream::webtty::protobuf::ServerHello& hello)
 {
+  if (m_server_hello) {
+    return error::code::unexpected_message;
+  }
+  if (const auto ec = accept_selection(m_settings, m_offer, hello)) {
+    return ec;
+  }
   if (!m_settings.m_expected_server_identity) {
-    return {};
+    return error::code::known_server_required;
   }
   const auto& expected = *m_settings.m_expected_server_identity;
   if (!hello.has_server_identity() || !hello.has_server_proof()) {
     return error::code::server_proof_invalid;
   }
   const auto& actual = hello.server_identity();
-  if (hello.protocol_version() != protobuf::PROTOCOL_VERSION_WEBTTY_1 || hello.session_nonce().size() != 32
+  if (hello.session_nonce().size() != 32
       || hello.payload_suites_size() != 1 || static_cast<payload_cipher_suite>(hello.payload_suites(0)) != payload_suite_for(expected.m_key_envelope_suite)
       || hello.key_envelope_suites_size() != 1 || hello.key_envelope_suites(0) != actual.key_envelope_suite()
       || static_cast<key_envelope_suite>(actual.key_envelope_suite()) != expected.m_key_envelope_suite
@@ -1536,6 +1561,10 @@ std::error_code client::impl::verify_server_hello(const rstream::webtty::protobu
     return error::code::server_endpoint_identity_mismatch;
   }
   server_proof_transcript transcript;
+  if (hello.has_selection()) {
+    transcript.m_protocol_version = protocol_version::webtty_2;
+    transcript.m_negotiation_hash = negotiation_digest(hello.selection());
+  }
   transcript.m_transport                = transport_string(m_config.m_protocol_config.m_protocol_type);
   transcript.m_workspace_id             = string_from_value(hello.workspace_id());
   transcript.m_project_id               = string_from_value(hello.project_id());
@@ -1589,6 +1618,10 @@ std::error_code client::impl::add_client_proof(rstream::webtty::protobuf::Open& 
   auto issued_at  = utc_now_rfc3339();
   auto expires_at = add_seconds_rfc3339(issued_at, 30);
   client_proof_transcript transcript;
+  if (hello.has_selection()) {
+    transcript.m_protocol_version = protocol_version::webtty_2;
+    transcript.m_negotiation_hash = negotiation_digest(hello.selection());
+  }
   transcript.m_transport                = transport_string(m_config.m_protocol_config.m_protocol_type);
   transcript.m_workspace_id             = string_from_value(hello.workspace_id());
   transcript.m_project_id               = string_from_value(hello.project_id());
@@ -1662,12 +1695,21 @@ void client::impl::on_read_incoming_message(const rstream::webtty::protobuf::Mes
     using payload_type = rstream::webtty::protobuf::Message::PayloadCase;
     auto message_type  = message.payload_case();
     if (message_type == payload_type::kServerHello) {
-      error_code = m_settings.m_expected_server_identity ? verify_server_hello(message.server_hello()) : error::make_error_code(error::code::known_server_required);
+      error_code = verify_server_hello(message.server_hello());
+      if (!error_code) {
+        error_code = prepare_grant(m_settings);
+      }
+      if (!error_code && m_offer.suites_size() && !m_settings.m_payload_crypto) {
+        error_code = error::code::e2e_session_key_grant_required;
+      }
       if (!error_code) {
         m_server_hello = message.server_hello();
         do_open();
         return;
       }
+    }
+    else if (message_type == payload_type::kAck && !m_server_hello && (m_settings.m_expected_server_identity || m_settings.m_keyring)) {
+      error_code = error::code::server_proof_invalid;
     }
     else if (message_type == payload_type::kAck) {
       const auto& capabilities = message.ack().capabilities();

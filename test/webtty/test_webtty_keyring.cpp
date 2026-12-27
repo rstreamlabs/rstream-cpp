@@ -5,6 +5,7 @@
 #include <fstream>
 
 #include "../../bin/webtty/bin/common/webtty_keyring.hpp"
+#include "../../bin/webtty/lib/rstream/webtty/negotiation.hpp"
 
 namespace {
 using namespace rstream::webtty;
@@ -59,6 +60,60 @@ void check_selection()
       assert(!selected && (expected == "invalid" ? ec == std::errc::invalid_argument : ec == std::errc::protocol_not_supported));
     }
   }
+}
+
+void check_negotiation()
+{
+  protobuf::CryptoOffer offer;
+  offer.add_versions(2);
+  offer.add_suites(1);
+  offer.add_suites(4);
+  offer.set_authentication("preferred");
+  offer.set_key_exchange("preferred");
+  protobuf::ClientHello client;
+  client.set_protocol_version(protobuf::PROTOCOL_VERSION_WEBTTY_2);
+  *client.mutable_offer() = offer;
+  client.mutable_offer()->set_challenge(std::string(32, 'a'));
+  settings_server server{};
+  protobuf::CryptoSelection selection;
+  assert(!accept_offer(server, offer, client, selection));
+  assert(selection.suite() == 4);
+  assert(accept_offer(server, offer, client, selection));
+  protobuf::ServerHello hello;
+  hello.set_protocol_version(protobuf::PROTOCOL_VERSION_WEBTTY_2);
+  hello.set_auth_requirement(protobuf::AUTH_REQUIREMENT_CLIENT_PROOF);
+  *hello.mutable_selection() = selection;
+  settings_client settings{};
+  endpoint_identity recipient;
+  std::error_code ec;
+  generate_endpoint_identity(recipient, ec);
+  assert(!ec);
+  e2e_payload_crypto_config config;
+  config.m_key_envelope_suite = recipient.m_encryption.m_key_envelope_suite;
+  config.m_payload_suite      = payload_suite_for(config.m_key_envelope_suite);
+  config.m_recipients.push_back({recipient.m_encryption.m_key_id, recipient.m_encryption.m_public_key});
+  settings.m_payload_crypto = make_e2e_client_payload_crypto(config, ec);
+  assert(!ec && !accept_selection(settings, client.offer(), hello));
+  const auto reject = [&](auto change) {
+    auto modified = hello;
+    change(modified);
+    assert(accept_selection(settings, client.offer(), modified));
+  };
+  reject([](auto& h) { h.mutable_selection()->set_suite(1); });
+  reject([](auto& h) { h.set_protocol_version(protobuf::PROTOCOL_VERSION_WEBTTY_1); });
+  reject([](auto& h) { h.set_auth_requirement(protobuf::AUTH_REQUIREMENT_NONE); });
+  reject([](auto& h) { h.mutable_selection()->mutable_server()->add_suites(4); });
+  reject([](auto& h) { h.mutable_selection()->mutable_client()->set_challenge(std::string(32, 'b')); });
+  reject([](auto& h) { h.mutable_selection()->mutable_server()->set_authentication("disabled"); });
+  reject([](auto& h) { h.mutable_selection()->mutable_server()->set_key_exchange("unknown"); });
+  reject([](auto& h) { h.mutable_selection()->mutable_server()->add_versions(1); });
+  reject([](auto& h) { h.mutable_selection()->mutable_server()->add_suites(99); });
+  reject([](auto& h) { h.clear_selection(); });
+  settings.m_crypto_policy = crypto_policy{};
+  protobuf::ServerHello legacy;
+  legacy.set_protocol_version(protobuf::PROTOCOL_VERSION_WEBTTY_1);
+  legacy.set_auth_requirement(protobuf::AUTH_REQUIREMENT_NONE);
+  assert(accept_selection(settings, {}, legacy));
 }
 
 void check_history(const std::string& name, bool revoked)
@@ -131,6 +186,7 @@ void check_composite_proof()
 int main()
 {
   check_selection();
+  check_negotiation();
   check_composite_proof();
   check_history("hybrid-js.json", true);
   check_history("keyring-public-v2.json", false);

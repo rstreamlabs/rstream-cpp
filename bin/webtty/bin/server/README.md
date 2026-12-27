@@ -47,6 +47,11 @@ For a workspace-managed server, use [device approval](https://rstream.io/docs/we
 The enrollment provides the trust material to verify each client's workspace
 credential. Use that trust path for workspace-managed clients.
 
+For [suite selection](../../../../docs/013-webtty.md#suite-selection)
+use `--keyring` for the local private file and `--authorized-client-keyring`
+for the verified public history of the peer. Keep these options separate
+from fixed identity files and registered server enrollment.
+
 ## Choose the execution account
 
 Use `spawn` for a child process under the server's account. Registered
