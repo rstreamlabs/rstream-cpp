@@ -159,6 +159,15 @@ The ELF header should identify `AArch64`. Run the extracted
 [forwarding walkthrough](tools/000-forwarding.md) to verify a TLS
 Engine connection, a response from the local service and clean shutdown.
 
+For WebTTY, run `python3 .github/scripts/check-webtty-stack.py "$archive"`
+on the Linux build host. It checks both executables with `readelf`.
+[musl](https://wiki.musl-libc.org/functional-differences-from-glibc.html)
+uses the executable's `GNU_STACK` header to set the default thread stack
+size. The WebTTY targets request 1 MiB per worker for the hybrid handshake.
+Preserve that setting if you relink the tools. On the device, open a
+WebTTY session with the default worker count and run a command to
+exercise the handshake.
+
 If your target requires glibc and shared SDK libraries, rerun the build with
 `LINUX_TCLIBCS=glibc LINUX_BUILD_SHARED=on`. The output is under
 `out/release/<sdk-version>/linux/arm64/glibc/shared/packages/`.

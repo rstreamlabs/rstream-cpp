@@ -234,6 +234,12 @@ jobs:
           set -euo pipefail
           unset LD_LIBRARY_PATH
           ./build-conan-cross.sh
+      - name: Verify WebTTY worker stacks in the Linux archive
+        if: ${{ matrix.target.os == 'linux' }}
+        shell: bash
+        run: |
+          python3 .github/scripts/check-webtty-stack.py \
+            "out/release/${VERSION}/linux/${LINUX_ARCHS}/musl/static/packages/${EXPORT_PACKAGE_NAME}.tar.gz"
       - name: Pack immutable candidate
         shell: bash
         run: |

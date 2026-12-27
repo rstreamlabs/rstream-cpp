@@ -3,6 +3,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include "../../bin/webtty/bin/common/webtty_keyring.hpp"
 #include "../../bin/webtty/lib/rstream/webtty/negotiation.hpp"
@@ -200,6 +201,8 @@ int main()
   check_selection();
   check_negotiation();
   check_composite_proof();
+  std::thread worker(check_composite_proof);
+  worker.join();
   check_history("selective-go.json", false);
   auto changed = fixture("selective-go.json");
   changed["history"].back().erase("revoked_id");
