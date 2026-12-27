@@ -49,6 +49,27 @@ class WindowsRuntimeDependenciesTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(deploy_dir, "bin", "libprotobuf.dll")))
             self.assertTrue(os.path.isfile(os.path.join(deploy_dir, "bin", "libabsl_status.dll")))
 
+    def test_webtty_uses_windows_process_prng_and_bundles_libunwind(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            deploy_dir = os.path.join(temp_dir, "deploy")
+            bin_dir = os.path.join(deploy_dir, "bin")
+            os.makedirs(bin_dir)
+            application = os.path.join(bin_dir, "rstream-webtty-client.exe")
+            unwind = os.path.join(temp_dir, "libunwind.dll")
+            for file_path in (application, unwind):
+                with open(file_path, "wb") as fp:
+                    fp.write(os.path.basename(file_path).encode("ascii"))
+            imports = {
+                "rstream-webtty-client.exe": ["BCryptPrimitives.dll", "libunwind.dll"],
+                "libunwind.dll": ["KERNEL32.dll"],
+            }
+            DEPLOY.copy_windows_runtime_dependencies(
+                deploy_dir,
+                {"libunwind.dll": unwind},
+                lambda file_path: imports[os.path.basename(file_path)],
+            )
+            self.assertCountEqual(os.listdir(bin_dir), ["rstream-webtty-client.exe", "libunwind.dll"])
+
     def test_missing_runtime_dependency_fails(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             deploy_dir = os.path.join(temp_dir, "deploy")

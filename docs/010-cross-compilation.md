@@ -65,6 +65,27 @@ The Conan toolchain uses the selected Apple SDK. Set `os.version` to the minimum
 the resulting load commands with `otool -l` and test on the oldest
 system you support.
 
+### Add the WebTTY client and server
+
+The SDK libraries and the `rstream-tunnel` target build without Rust. A
+full tools build also builds WebTTY. Cargo compiles its crypto library on
+the build machine and links it statically into WebTTY. The target device
+needs the usual [runtime libraries and plugins](009-plugins-and-packaging.md#choose-how-the-application-ships-them).
+It does not need Cargo or a Rust installation.
+
+To include WebTTY in the Intel build above, install the matching Rust
+target and configure the same Release preset with its target triple:
+
+```sh
+rustup target add x86_64-apple-darwin
+cmake --preset conan-release -DRSTREAM_WEBTTY_RUST_TARGET=x86_64-apple-darwin
+cmake --build --preset conan-release --target rstream-webtty-client rstream-webtty-server
+```
+
+For another host ABI, start in a fresh build directory. The distribution
+script [selects the Rust target](../conan/README.md#webtty-cross-compilation)
+from the architecture and C library. It also handles the MIPS toolchain.
+
 ## Build an SDK package for your application
 
 Use the same two profiles when packaging the SDK and building its
@@ -95,7 +116,8 @@ on the target. The Linux GCC host profile follows the same packaging model.
 
 To reproduce the native tools layout used for ARM64 Linux, start on
 x86-64 Linux. Use Bash 4 or later, Python with PyYAML, Conan 2.34, CMake,
-Ninja, Git, a native C++ compiler and the standard archive tools. See
+Ninja, Git, a native C++ compiler, Rust with rustup and the standard
+archive tools. See
 the [release workflow](../.github/workflows/release-packages.yml) for the
 build host and its package list. The distribution uses a target toolchain
 from the rstream Conan remote. For an application built with its own compiler and
@@ -108,6 +130,7 @@ export CONAN_HOME="$PWD/build/conan-linux-arm64"
 conan profile detect
 conan config install conan/config
 conan remote add rstream https://nexus.rstream.io/repository/conan
+rustup target add "$(bash conan/webtty-rust-target.sh linux arm64 musl)"
 CHANNEL=stable OSS=linux USE_DOCKER=off LINUX_ARCHS=arm64 \
   LINUX_TCLIBCS=musl LINUX_BUILD_SHARED=off ./build-conan-cross.sh
 ```
