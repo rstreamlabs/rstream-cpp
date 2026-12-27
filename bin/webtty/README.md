@@ -71,3 +71,12 @@ before a write leaves the reader connected. If a cancellation may interrupt
 a protocol frame, close the transport and let its completions drain. The
 termination request completion reports the write outcome. The execution
 completion reports the process's native exit status.
+
+## Workspace device credentials
+
+For a workspace-managed terminal the server pins the workspace signing key
+at enrollment. The client presents a device credential in addition to the
+session proof. Verify the approval against the pinned authority and the
+credential against the approved device key. The workspace proof uses
+`rstream-workspace-v2` for composite signatures. Both signing components
+must verify. The control plane checks current membership and revocation.

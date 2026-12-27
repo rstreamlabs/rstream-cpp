@@ -679,6 +679,18 @@ void verify_p256_der_signature(const byte_vector& public_key, const byte_vector&
   verify_webtty_message(public_key, message, signature, error_code);
 }
 
+void verify_workspace_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
+{
+  if (public_key.size() != composite_public_size) {
+    verify_p256_sha256_signature(public_key, message, signature, error_code);
+    return;
+  }
+  error_code.clear();
+  if (!crypto_provider::rstream_workspace_composite_verify(crypto_provider::read(public_key), crypto_provider::read(message), crypto_provider::read(signature))) {
+    error_code = error::code::crypto_error;
+  }
+}
+
 void verify_p256_sha256_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code)
 {
   verify_p256_der_signature(public_key, message, signature, error_code);

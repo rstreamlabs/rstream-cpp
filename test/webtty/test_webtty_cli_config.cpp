@@ -753,5 +753,6 @@ int main()
   check_enrollment_validation();
   check_workspace_approved_client_credential("workspace-approved-client.json");
   check_workspace_approved_client_credential("workspace-service-client.json");
+  check_workspace_approved_client_credential("workspace-hybrid-browser.json");
   return 0;
 }

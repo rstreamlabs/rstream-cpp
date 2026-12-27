@@ -146,18 +146,38 @@ pub unsafe extern "C" fn rstream_webtty_composite_verify(
     signature: Input,
 ) -> i32 {
     checked(|| {
-        if signature.len <= PQ_SIGNATURE_SIZE || signature.len > MAX_SIGNATURE_SIZE {
-            return None;
-        }
         let pk = public.bytes()?;
-        let keys = public_key(pk)?;
         let message = representative(pk, digest.bytes()?)?;
-        let (first, second) = signature.bytes()?.split_at(PQ_SIGNATURE_SIZE);
-        let ec = Signature::from_der(second).ok()?;
-        keys.1.verify(&message, &ec).ok()?;
-        let pq = ml_dsa::Signature::try_from(first).ok()?;
-        keys.0
-            .verify_with_context(&message, LABEL, &pq)
-            .then_some(())
+        verify(pk, &message, signature)
     })
+}
+
+/// # Safety
+/// All buffers must satisfy the parent module's lifetime and size contract.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rstream_workspace_composite_verify(
+    public: Input,
+    payload: Input,
+    signature: Input,
+) -> i32 {
+    checked(|| {
+        const DOMAIN: &[u8] = b"rstream-workspace-v2";
+        let digest = Sha512::digest(payload.bytes()?);
+        let message = [PREFIX, LABEL, &[DOMAIN.len() as u8], DOMAIN, &digest].concat();
+        verify(public.bytes()?, &message, signature)
+    })
+}
+
+fn verify(public: &[u8], message: &[u8], signature: Input) -> Option<()> {
+    if signature.len <= PQ_SIGNATURE_SIZE || signature.len > MAX_SIGNATURE_SIZE {
+        return None;
+    }
+    let keys = public_key(public)?;
+    let (first, second) = signature.bytes()?.split_at(PQ_SIGNATURE_SIZE);
+    let ec = Signature::from_der(second).ok()?;
+    keys.1.verify(message, &ec).ok()?;
+    let pq = ml_dsa::Signature::try_from(first).ok()?;
+    keys.0
+        .verify_with_context(message, LABEL, &pq)
+        .then_some(())
 }

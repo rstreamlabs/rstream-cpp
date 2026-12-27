@@ -181,6 +181,7 @@ void sign_webtty_client_proof_transcript(byte_vector& transcript_hash, byte_vect
 void sign_webtty_server_proof_transcript(byte_vector& transcript_hash, byte_vector& signature, const struct signing_identity& identity, const server_proof_transcript& transcript, std::error_code& error_code);
 
 void verify_p256_der_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
+void verify_workspace_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
 void verify_p256_sha256_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
 
 void verify_webtty_client_proof_transcript(const byte_vector& public_key, const client_proof_transcript& transcript, const byte_vector& signature, std::error_code& error_code);
@@ -402,9 +403,9 @@ struct settings_client {
   boost::optional<endpoint_identity_public> m_expected_server_identity = boost::none;
   byte_vector m_client_credential                                      = {};
   std::string m_client_principal_id                                    = {};
-  std::optional<crypto_policy> m_crypto_policy;
-  std::shared_ptr<const endpoint_keyring> m_keyring;
-  std::shared_ptr<const endpoint_keyring> m_server_keyring;
+  std::optional<crypto_policy> m_crypto_policy{};
+  std::shared_ptr<const endpoint_keyring> m_keyring{};
+  std::shared_ptr<const endpoint_keyring> m_server_keyring{};
 };
 
 struct settings_server {
@@ -425,8 +426,8 @@ struct settings_server {
   std::string m_workspace_id                                                                                                                 = {};
   std::string m_project_id                                                                                                                   = {};
   std::string m_server_id                                                                                                                    = {};
-  std::optional<crypto_policy> m_crypto_policy;
-  std::shared_ptr<const endpoint_keyring> m_keyring;
+  std::optional<crypto_policy> m_crypto_policy{};
+  std::shared_ptr<const endpoint_keyring> m_keyring{};
 };
 
 struct terminal_size {

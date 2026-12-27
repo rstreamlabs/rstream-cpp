@@ -39,6 +39,7 @@ extern "C" int rstream_webtty_composite_generate(output private_key);
 extern "C" int rstream_webtty_composite_public(input private_key, output public_key);
 extern "C" int rstream_webtty_composite_validate(input public_key);
 extern "C" int rstream_webtty_composite_sign(input private_key, input public_key, input digest, output signature);
+extern "C" int rstream_workspace_composite_verify(input public_key, input payload, input signature);
 extern "C" int rstream_webtty_composite_verify(input public_key, input digest, input signature);
 
 extern "C" int rstream_webtty_xwing_public(input seed, output public_key);
