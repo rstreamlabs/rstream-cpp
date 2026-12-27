@@ -352,12 +352,18 @@ class identity_keyring {
 
 class approved_clients {
  public:
-  static approved_clients parse(const nlohmann::json& doc)
+  static approved_clients parse(const nlohmann::json& doc, const std::string& authority = {}, const identity_keyring* server = nullptr)
   {
     approved_clients result;
     if (doc.is_array()) {
       keyring_detail::require(!doc.empty() && doc.size() <= 64);
       for (const auto& entry : doc) {
+        if (!authority.empty()) {
+          keyring_detail::fields(entry, {"keyring", "session"});
+          keyring_detail::require(server != nullptr);
+          result.add_session(identity_keyring::parse(entry.at("keyring"), false), entry.at("session"), authority, *server);
+          continue;
+        }
         keyring_detail::fields(entry, {"keyring", "authentication"});
         const auto rule = entry.at("authentication").get<std::string>();
         keyring_detail::require(!rule.empty());
@@ -365,6 +371,7 @@ class approved_clients {
       }
     }
     else {
+      keyring_detail::require(authority.empty());
       result.add(identity_keyring::parse(doc, false), post_quantum_policy::preferred);
     }
     return result;
@@ -380,6 +387,36 @@ class approved_clients {
   }
 
  private:
+  void add_session(const identity_keyring& ring, const nlohmann::json& approval, const std::string& pin, const identity_keyring& server)
+  {
+    using namespace keyring_detail;
+    fields(approval, {"authority", "not_before", "not_after", "signature"});
+    const auto authority = bytes(approval, "authority", 2049);
+    const auto from      = number(approval, "not_before", 253402300799);
+    const auto until     = number(approval, "not_after", 253402300799);
+    const auto signature = bytes(approval, "signature");
+    const auto local     = server.active_keys();
+    const auto client    = ring.active_keys();
+    require(from && until > from && until - from <= 900 && from >= client->m_not_before && until <= client->m_not_after);
+    require(from >= local->m_not_before && until <= local->m_not_after && server.id() != ring.id());
+    require(local->m_identities.count(crypto_suite_id::xwing_composite) && local->m_identities.count(crypto_suite_id::xwing_p256));
+    require(client->m_identities.size() == 1 && client->m_identities.count(crypto_suite_id::xwing_p256));
+    byte_vector id;
+    std::error_code ec;
+    signing_key_id(id, authority, ec);
+    require(!ec && base64url_encode(id) == pin);
+    const nlohmann::json payload = {{"client", ring.fingerprint()}, {"not_after", until}, {"not_before", from},
+                                    {"server", server.fingerprint()}, {"suite", 3}, {"type", "workspace.webtty.session.approve"}, {"v", 1}};
+    const auto message = payload.dump();
+    verify_workspace_signature(authority, byte_vector(message.begin(), message.end()), signature, ec);
+    require(!ec);
+    auto window = std::make_shared<endpoint_keyring>();
+    window->m_not_before = from;
+    window->m_not_after  = until;
+    const auto& signer = client->m_identities.at(crypto_suite_id::xwing_p256).m_signing;
+    require(window->active() && m_ids.insert(ring.id()).second && m_keys.emplace(signer.m_key_id, std::make_pair(window, signer.m_public_key)).second);
+  }
+
   void add(const identity_keyring& ring, post_quantum_policy rule)
   {
     keyring_detail::require(m_ids.insert(ring.id()).second);

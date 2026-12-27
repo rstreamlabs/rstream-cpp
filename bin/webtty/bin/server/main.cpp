@@ -53,6 +53,7 @@ options:
   --key-exchange=ARG          post-quantum key exchange (preferred, required, disabled)
   --authentication=ARG        post-quantum authentication (preferred, required, disabled)
   --crypto-suites=ARG         comma-separated WebTTY suite IDs
+  --session-authority=ARG     pinned workspace signing key ID for session-only approvals
   --authorized-client-keyring=ARG  trusted public client keyring or list of approved keyrings
   --identity-file=ARG         local WebTTY server identity file
   --authorized-client-key=ARG authorized WebTTY client signing key (may be specified multiple times)
@@ -116,6 +117,7 @@ int run(int argc, char** argv)
     return value.asString();
   };
   auto keyring                       = crypto_option("--keyring");
+  auto session_authority             = crypto_option("--session-authority");
   auto authorized_client_keyring     = crypto_option("--authorized-client-keyring");
   auto key_exchange                  = crypto_option("--key-exchange");
   auto authentication                = crypto_option("--authentication");
@@ -146,6 +148,12 @@ int run(int argc, char** argv)
       keyring = *config.m_keyring;
       if (keyring.empty()) {
         throw std::runtime_error("empty WebTTY keyring configuration");
+      }
+    }
+    if (session_authority.empty() && config.m_session_authority) {
+      session_authority = *config.m_session_authority;
+      if (session_authority.empty()) {
+        throw std::runtime_error("empty WebTTY session authority");
       }
     }
     if (authorized_client_keyring.empty() && config.m_authorized_client_keyring) {
@@ -366,11 +374,15 @@ int run(int argc, char** argv)
   if (!e2e_active && (settings.m_crypto_policy || !authorized_client_keyring.empty())) {
     throw std::runtime_error("WebTTY cryptographic policy requires end-to-end encryption");
   }
+  if (!session_authority.empty() && (keyring.empty() || authorized_client_keyring.empty() || key_exchange != "required" || authentication == "required")) {
+    throw std::runtime_error("session approvals require an X-Wing server and compatible client authentication");
+  }
   if (e2e_active) {
+    std::optional<rstream::webtty::cli::identity_keyring> ring;
     if (!keyring.empty()) {
-      const auto ring    = rstream::webtty::cli::load_keyring(keyring, true);
-      settings.m_keyring = ring.active_keys();
-      host_key_id        = ring.id();
+      ring               = rstream::webtty::cli::load_keyring(keyring, true);
+      settings.m_keyring = ring->active_keys();
+      host_key_id        = ring->id();
     }
     else {
       if (identity_file.empty() && !inline_identity) {
@@ -397,7 +409,7 @@ int run(int argc, char** argv)
     }
     if (!authorized_client_keyring.empty()) {
       const auto document = rstream::webtty::cli::read_keyring_document(authorized_client_keyring, false);
-      settings.m_authorized_client_signing_key_resolver = [trusted = rstream::webtty::cli::approved_clients::parse(document)](const rstream::webtty::byte_vector& id) {
+      settings.m_authorized_client_signing_key_resolver = [trusted = rstream::webtty::cli::approved_clients::parse(document, session_authority, ring ? &*ring : nullptr)](const rstream::webtty::byte_vector& id) {
         return trusted.resolve(id);
       };
     }

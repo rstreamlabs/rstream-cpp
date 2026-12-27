@@ -98,6 +98,7 @@ struct server_runtime_config {
   std::optional<std::string> m_identity_file;
   std::optional<std::string> m_authorized_clients_file;
   std::optional<std::string> m_keyring;
+  std::optional<std::string> m_session_authority;
   std::optional<std::string> m_authorized_client_keyring;
   std::optional<std::string> m_key_exchange;
   std::optional<std::string> m_authentication;
@@ -997,12 +998,13 @@ inline server_runtime_config load_server_runtime_config(const std::string& raw_p
   }
   auto e2e = root["e2e"];
   if (e2e) {
-    ensure_known_fields(e2e, {"enabled", "identity", "identityFile", "authorizedClientsFile", "keyring", "authorizedClientKeyring", "keyExchange", "authentication", "cryptoSuites"}, "runtime config e2e");
+    ensure_known_fields(e2e, {"enabled", "identity", "identityFile", "authorizedClientsFile", "keyring", "authorizedClientKeyring", "sessionAuthority", "keyExchange", "authentication", "cryptoSuites"}, "runtime config e2e");
     config.m_e2e                     = yaml_bool(e2e, "enabled");
     config.m_identity                = yaml_string(e2e, "identity");
     config.m_identity_file           = yaml_string(e2e, "identityFile");
     config.m_authorized_clients_file = yaml_string(e2e, "authorizedClientsFile");
     config.m_keyring                   = yaml_string(e2e, "keyring");
+    config.m_session_authority         = yaml_string(e2e, "sessionAuthority");
     config.m_authorized_client_keyring = yaml_string(e2e, "authorizedClientKeyring");
     config.m_key_exchange              = yaml_string(e2e, "keyExchange");
     config.m_authentication            = yaml_string(e2e, "authentication");

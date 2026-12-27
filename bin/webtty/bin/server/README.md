@@ -82,6 +82,21 @@ identities, shared signing keys and inactive approvals at startup. Expiry is
 checked again at admission. After a key change, rebuild the list from
 verified histories and reload the server.
 
+### Time-limited session approvals
+
+An unregistered listener can accept a signed admission file issued with
+`rstream webtty identity keyring approve-session`. Pin the independently
+verified workspace signing key ID with `--session-authority` or
+`e2e.sessionAuthority`. Set `--key-exchange required`, provide the local
+dual-signature keyring with `--keyring` and pass the signed file to
+`--authorized-client-keyring`. This mode accepts only signed approvals for
+suite 3 and the exact server and client revisions.
+
+The offline check limits new admissions to the approved window of at most
+15 minutes. Stop the listener to withdraw access immediately. Expiry and
+workspace changes do not terminate an existing offline session. Registered
+workspace-managed servers retain their own live authorization checks.
+
 ## Choose the execution account
 
 Use `spawn` for a child process under the server's account. Registered
