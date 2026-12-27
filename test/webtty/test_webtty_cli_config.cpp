@@ -684,6 +684,15 @@ static void check_identity_and_recipient_grants(rstream::webtty::key_envelope_su
   damaged = grant;
   damaged.m_key_envelopes.push_back(grant.m_key_envelopes.front());
   assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.push_back(grant.m_key_envelopes.back());
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.back().m_recipient_key_id.pop_back();
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.back().m_recipient_key_id.push_back(0);
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
   cfg.m_recipients.back() = cfg.m_recipients.front();
   assert(!make_e2e_client_payload_crypto(cfg, ec) && ec);
   cfg.m_recipients.pop_back();

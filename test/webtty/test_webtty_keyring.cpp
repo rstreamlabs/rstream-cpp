@@ -29,6 +29,17 @@ void rejects(F fn)
   }
 }
 
+void check_key_id_order()
+{
+  const std::vector<byte_vector> ids{{}, {0}, {0, 0}, {0, 1}, {0, 255}, {1}, {127}, {128}, {255}};
+  const detail::key_id_less less;
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    for (std::size_t j = 0; j < ids.size(); ++j) {
+      assert(less(ids[i], ids[j]) == (i < j));
+    }
+  }
+}
+
 void check_selection()
 {
   const auto vectors = fixture("crypto-selection-v1.json");
@@ -185,6 +196,7 @@ void check_composite_proof()
 
 int main()
 {
+  check_key_id_order();
   check_selection();
   check_negotiation();
   check_composite_proof();

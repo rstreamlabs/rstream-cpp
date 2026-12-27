@@ -14,6 +14,7 @@
 #include <openssl/sha.h>
 
 #include "crypto_provider.hpp"
+#include "detail/key_id_less.hpp"
 #include "error.hpp"
 #include "webtty.hpp"
 
@@ -858,7 +859,7 @@ payload_crypto::ptr make_e2e_server_payload_crypto(const session_key_grant& sess
   const key_envelope* matched = nullptr;
   const bool hybrid           = identity.m_key_envelope_suite == key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm;
   const bool p256             = identity.m_key_envelope_suite == key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce;
-  std::set<byte_vector> recipients;
+  std::set<byte_vector, detail::key_id_less> recipients;
   for (const auto& envelope : session_key_grant.m_key_envelopes) {
     if (envelope.m_recipient_key_id.size() != payload_key_id_size || !recipients.insert(envelope.m_recipient_key_id).second
         || envelope.m_encapsulated_key.size() != (hybrid ? crypto_provider::xwing_encapsulated_key_size : public_key_size(identity.m_key_envelope_suite))

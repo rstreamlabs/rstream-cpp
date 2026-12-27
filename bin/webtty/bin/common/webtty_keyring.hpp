@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <rstream/webtty/crypto_policy.hpp>
+#include <rstream/webtty/detail/key_id_less.hpp>
 
 #include "webtty_encoding.hpp"
 
@@ -110,9 +111,9 @@ struct generation {
 };
 
 struct verifier {
-  std::set<byte_vector> m_seen;
-  std::set<byte_vector> m_erased;
-  std::set<byte_vector> m_revoked;
+  std::set<byte_vector, detail::key_id_less> m_seen;
+  std::set<byte_vector, detail::key_id_less> m_erased;
+  std::set<byte_vector, detail::key_id_less> m_revoked;
   bool m_private;
   std::string m_usage;
   byte_vector m_id;
@@ -422,7 +423,7 @@ class approved_clients {
     keyring_detail::require(m_ids.insert(ring.id()).second);
     const auto keys = ring.active_keys();
     const auto count = m_keys.size();
-    std::set<byte_vector> local;
+    std::set<byte_vector, detail::key_id_less> local;
     for (const auto& suite : crypto_suites()) {
       const auto it = keys->m_identities.find(suite.m_id);
       if (it == keys->m_identities.end()) {
@@ -441,8 +442,8 @@ class approved_clients {
   }
 
   std::set<std::string> m_ids;
-  std::set<byte_vector> m_signers;
-  std::map<byte_vector, std::pair<std::shared_ptr<const endpoint_keyring>, byte_vector>> m_keys;
+  std::set<byte_vector, detail::key_id_less> m_signers;
+  std::map<byte_vector, std::pair<std::shared_ptr<const endpoint_keyring>, byte_vector>, detail::key_id_less> m_keys;
 };
 
 }  // namespace cli
