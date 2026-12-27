@@ -342,6 +342,14 @@ static void check_endpoint_identity_json()
   assert(parsed.m_signing.m_key_id == identity.m_signing.m_key_id);
   assert(parsed.m_signing.m_public_key == identity.m_signing.m_public_key);
   assert(parsed.m_signing.m_private_key == identity.m_signing.m_private_key);
+  std::error_code ec;
+  rstream::webtty::generate_endpoint_identity(identity, rstream::webtty::key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, rstream::webtty::signature_suite::ecdsa_p384_sha384, ec);
+  assert(!ec);
+  auto p384 = cli::identity_to_json(identity);
+  assert(p384["crypto_suite"] == "webtty-endpoint-xwing-ecdsa-p384-sha384-v1");
+  assert(cli::load_identity_json(p384.dump(), cli::identity_env).m_signing.m_public_key == identity.m_signing.m_public_key);
+  p384["crypto_suite"] = cli::xwing_endpoint_crypto_suite;
+  assert(throws_runtime_error([&]() { cli::load_identity_json(p384.dump(), cli::identity_env); }));
   assert(throws_runtime_error([]() { cli::load_identity_json("{", cli::identity_env); }));
 }
 

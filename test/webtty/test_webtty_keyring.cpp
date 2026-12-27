@@ -158,6 +158,43 @@ void check_history(const std::string& name, bool revoked)
   rejects([&] { cli::identity_keyring::parse(changed, false); });
 }
 
+void check_workspace_p384()
+{
+  const auto doc     = fixture("workspace-p384.json");
+  const auto read    = [&](const char* field) { return cli::base64url_decode(doc.at(field).get<std::string>(), 0, field); };
+  const auto key     = read("public");
+  const auto message = read("message");
+  std::error_code ec;
+  for (const auto* field : {"der", "raw"}) {
+    auto signature = read(field);
+    verify_workspace_signature(key, message, signature, ec);
+    assert(!ec);
+    verify_p256_sha256_signature(key, message, signature, ec);
+    assert(ec);
+    signature.back() ^= 1;
+    verify_workspace_signature(key, message, signature, ec);
+    assert(ec);
+  }
+}
+
+void check_three_signers()
+{
+  const auto doc  = fixture("three-signers-go.json");
+  const auto ring = cli::identity_keyring::parse(doc, false);
+  assert(ring.active(doc["history"][0]["not_before"].get<std::uint64_t>()));
+  for (const auto* field : {"secondary_proof", "tertiary_proof"}) {
+    auto changed = doc;
+    changed["history"][0].erase(field);
+    rejects([&] { cli::identity_keyring::parse(changed, false); });
+  }
+  auto changed                            = doc;
+  changed["history"][0]["tertiary_proof"] = doc["history"][0]["secondary_proof"];
+  rejects([&] { cli::identity_keyring::parse(changed, false); });
+  changed                                          = doc;
+  changed["history"][0]["signing"][1]["algorithm"] = 1;
+  rejects([&] { cli::identity_keyring::parse(changed, false); });
+}
+
 void check_composite_proof()
 {
   endpoint_identity server;
@@ -200,6 +237,8 @@ int main()
   check_key_id_order();
   check_selection();
   check_negotiation();
+  check_workspace_p384();
+  check_three_signers();
   check_composite_proof();
   std::thread worker(check_composite_proof);
   worker.join();

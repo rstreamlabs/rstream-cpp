@@ -65,7 +65,10 @@ enum class crypto_suite_id : std::uint32_t {
   xwing_p256       = 3,
   xwing_composite  = 4,
   x25519_composite = 5,
-  p256_composite   = 6
+  p256_composite   = 6,
+  xwing_p384       = 7,
+  x25519_p384      = 8,
+  p256_p384        = 9
 };
 
 enum class post_quantum_policy {
@@ -87,7 +90,8 @@ enum class protocol_version {
 
 enum class signature_suite {
   ecdsa_p256_sha256         = 1,
-  mldsa65_ecdsa_p384_sha512 = 2
+  mldsa65_ecdsa_p384_sha512 = 2,
+  ecdsa_p384_sha384         = 3
 };
 
 enum class auth_requirement {
@@ -172,9 +176,9 @@ struct server_proof_transcript {
   std::vector<signature_suite> m_signature_suites;
 };
 
-void hash_webtty_client_proof_transcript(byte_vector& dst, const client_proof_transcript& transcript, std::error_code& error_code);
+void hash_webtty_client_proof_transcript(byte_vector& dst, const client_proof_transcript& transcript, std::error_code& error_code, signature_suite suite = signature_suite::ecdsa_p256_sha256);
 
-void hash_webtty_server_proof_transcript(byte_vector& dst, const server_proof_transcript& transcript, std::error_code& error_code);
+void hash_webtty_server_proof_transcript(byte_vector& dst, const server_proof_transcript& transcript, std::error_code& error_code, signature_suite suite = signature_suite::ecdsa_p256_sha256);
 
 void sign_webtty_client_proof_transcript(byte_vector& transcript_hash, byte_vector& signature, const struct signing_identity& identity, const client_proof_transcript& transcript, std::error_code& error_code);
 

@@ -77,11 +77,11 @@ void check_client_proof_transcript_hash_matches_go_js_vector()
   assert(changed_hash != hash);
 }
 
-void check_endpoint_identity_signs_and_verifies_client_proof()
+void check_endpoint_identity_signs_and_verifies_client_proof(rstream::webtty::signature_suite suite)
 {
   rstream::webtty::endpoint_identity identity;
   std::error_code error_code;
-  rstream::webtty::generate_endpoint_identity(identity, error_code);
+  rstream::webtty::generate_endpoint_identity(identity, rstream::webtty::key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, suite, error_code);
   assert(!error_code);
 
   rstream::webtty::client_proof_transcript transcript;
@@ -101,6 +101,8 @@ void check_endpoint_identity_signs_and_verifies_client_proof()
   rstream::webtty::sign_webtty_client_proof_transcript(transcript_hash, signature, identity.m_signing, transcript, error_code);
   assert(!error_code);
   assert(!signature.empty());
+  assert(rstream::webtty::signing_suite_for(identity.m_signing.m_public_key) == suite);
+  assert(transcript_hash.size() == (suite == rstream::webtty::signature_suite::ecdsa_p384_sha384 ? 48u : 32u));
 
   rstream::webtty::verify_webtty_client_proof_transcript(identity.m_signing.m_public_key, transcript, signature, error_code);
   assert(!error_code);
@@ -116,6 +118,9 @@ int main()
 {
   check_server_proof_transcript_hash_matches_go_js_vector();
   check_client_proof_transcript_hash_matches_go_js_vector();
-  check_endpoint_identity_signs_and_verifies_client_proof();
+  using rstream::webtty::signature_suite;
+  check_endpoint_identity_signs_and_verifies_client_proof(signature_suite::mldsa65_ecdsa_p384_sha512);
+  check_endpoint_identity_signs_and_verifies_client_proof(signature_suite::ecdsa_p384_sha384);
+  check_endpoint_identity_signs_and_verifies_client_proof(signature_suite::ecdsa_p256_sha256);
   return 0;
 }

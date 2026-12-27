@@ -73,8 +73,8 @@ jq -s '[{keyring: .[0], authentication: "required"},
 ```
 
 The first identity must use composite signatures. The second can use
-only its ECDSA P-256 session key. Use `preferred` to approve both signing
-keys of a dual identity. A server-wide requirement still applies to every
+only its classical session keys. Use `preferred` to approve all signing
+keys of a verified identity. A server-wide requirement still applies to every
 client. Use `--key-exchange required` to require X-Wing for both sessions.
 
 Protect the approval file against modification. The server rejects duplicate
@@ -88,9 +88,10 @@ An unregistered listener can accept a signed admission file issued with
 `rstream webtty identity keyring approve-session`. Pin the independently
 verified workspace signing key ID with `--session-authority` or
 `e2e.sessionAuthority`. Set `--key-exchange required`, provide the local
-dual-signature keyring with `--keyring` and pass the signed file to
-`--authorized-client-keyring`. This mode accepts only signed approvals for
-suite 3 and the exact server and client revisions.
+keyring with `--keyring` and pass the signed file to
+`--authorized-client-keyring`. The server needs a composite key and a
+separate ECDSA key matching the client. Each approval binds the exact
+server and client revisions to one suite, 7 for P-384 or 3 for P-256.
 
 The offline check limits new admissions to the approved window of at most
 15 minutes. Stop the listener to withdraw access immediately. Expiry and

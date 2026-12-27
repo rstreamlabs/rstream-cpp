@@ -14,6 +14,9 @@ constexpr crypto_suite catalogue[] = {
     {crypto_suite_id::xwing_composite, key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, signature_suite::mldsa65_ecdsa_p384_sha512, true, true},
     {crypto_suite_id::x25519_composite, key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, signature_suite::mldsa65_ecdsa_p384_sha512, false, true},
     {crypto_suite_id::p256_composite, key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce, signature_suite::mldsa65_ecdsa_p384_sha512, false, true},
+    {crypto_suite_id::xwing_p384, key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, signature_suite::ecdsa_p384_sha384, true, false},
+    {crypto_suite_id::x25519_p384, key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, signature_suite::ecdsa_p384_sha384, false, false},
+    {crypto_suite_id::p256_p384, key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce, signature_suite::ecdsa_p384_sha384, false, false},
     {crypto_suite_id::xwing_p256, key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, signature_suite::ecdsa_p256_sha256, true, false},
     {crypto_suite_id::x25519_p256, key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, signature_suite::ecdsa_p256_sha256, false, false},
     {crypto_suite_id::p256_p256, key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce, signature_suite::ecdsa_p256_sha256, false, false}};
@@ -57,7 +60,7 @@ bool allows(const crypto_policy& policy, const crypto_suite& suite)
 
 int rank(const crypto_suite& suite)
 {
-  return (suite.m_hybrid_exchange ? 2 : 0) + (suite.m_hybrid_authentication ? 1 : 0);
+  return (suite.m_hybrid_exchange ? 4 : 0) + (suite.m_hybrid_authentication ? 2 : 0) + (suite.m_signature == signature_suite::ecdsa_p384_sha384 ? 1 : 0);
 }
 
 }  // namespace

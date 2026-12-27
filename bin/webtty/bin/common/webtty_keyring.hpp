@@ -2,8 +2,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <set>
+#include <vector>
 
 #include <boost/optional.hpp>
 #include <nlohmann/json.hpp>
@@ -96,15 +98,17 @@ struct generation {
   byte_vector m_digest;
   std::map<key_envelope_suite, e2e_identity> m_encryption;
   signing_identity m_signing;
-  signing_identity m_secondary;
+  std::vector<signing_identity> m_additional;
 
   const signing_identity* signer(signature_suite suite) const
   {
     if (!m_signing.m_key_id.empty() && signing_suite_for(m_signing.m_public_key) == suite) {
       return &m_signing;
     }
-    if (!m_secondary.m_key_id.empty() && signing_suite_for(m_secondary.m_public_key) == suite) {
-      return &m_secondary;
+    for (const auto& key : m_additional) {
+      if (signing_suite_for(key.m_public_key) == suite) {
+        return &key;
+      }
     }
     return nullptr;
   }
@@ -120,7 +124,7 @@ struct verifier {
 
   void read_keys(generation& g, byte_vector& out, const nlohmann::json& keys, bool signing, bool include_secrets, const generation* prior)
   {
-    require(keys.is_array() && keys.size() <= (signing ? 2u : 3u));
+    require(keys.is_array() && keys.size() <= 3u);
     append_uint32_be(out, static_cast<std::uint32_t>(keys.size()));
     for (const auto& k : keys) {
       fields(k, {"algorithm", "id", "public", "private"});
@@ -159,8 +163,10 @@ struct verifier {
           g.m_signing = {id, pub, secret};
         }
         else {
-          require(signing_suite_for(pub) == signature_suite::ecdsa_p256_sha256 && signing_suite_for(g.m_signing.m_public_key) == signature_suite::mldsa65_ecdsa_p384_sha512);
-          g.m_secondary = {id, pub, secret};
+          const auto suite = signing_suite_for(pub);
+          require(signing_suite_for(g.m_signing.m_public_key) == signature_suite::mldsa65_ecdsa_p384_sha512);
+          require((suite == signature_suite::ecdsa_p256_sha256 || suite == signature_suite::ecdsa_p384_sha384) && !g.signer(suite));
+          g.m_additional.push_back({id, pub, secret});
         }
       }
       else {
@@ -180,7 +186,7 @@ struct verifier {
 
   generation read(const nlohmann::json& value, const std::vector<generation>& history, bool last)
   {
-    fields(value, {"generation", "not_before", "not_after", "revoked", "revoked_id", "encryption", "signing", "proof", "secondary_proof", "authorization"});
+    fields(value, {"generation", "not_before", "not_after", "revoked", "revoked_id", "encryption", "signing", "proof", "secondary_proof", "tertiary_proof", "authorization"});
     const auto index = number(value, "generation", 128);
     require(index == history.size() + 1);
     generation g;
@@ -202,7 +208,7 @@ struct verifier {
     if (value.contains("revoked_id")) {
       removed = bytes(value, "revoked_id");
       require(prior && !revoked && m_seen.count(removed) && m_revoked.insert(removed).second);
-      require(removed.size() == 16 || removed == prior->m_secondary.m_key_id);
+      require(removed.size() == 16 || std::any_of(prior->m_additional.begin(), prior->m_additional.end(), [&](const auto& key) { return key.m_key_id == removed; }));
     }
     read_keys(g, out, value.at("encryption"), false, m_private, prior);
     read_keys(g, out, value.at("signing"), true, m_private && last, prior);
@@ -219,9 +225,13 @@ struct verifier {
       require(g.m_from >= previous.m_from && g.m_from < previous.m_until);
       verify("transition", g.m_digest, previous.m_signing.m_public_key, bytes(value, "authorization"));
     }
-    require(value.contains("secondary_proof") == !g.m_secondary.m_key_id.empty());
-    if (!g.m_secondary.m_key_id.empty()) {
-      verify("secondary-possession", g.m_digest, g.m_secondary.m_public_key, bytes(value, "secondary_proof"));
+    require(value.contains("secondary_proof") == !g.m_additional.empty());
+    require(value.contains("tertiary_proof") == (g.m_additional.size() == 2));
+    if (!g.m_additional.empty()) {
+      verify("secondary-possession", g.m_digest, g.m_additional[0].m_public_key, bytes(value, "secondary_proof"));
+    }
+    if (g.m_additional.size() == 2) {
+      verify("tertiary-possession", g.m_digest, g.m_additional[1].m_public_key, bytes(value, "tertiary_proof"));
     }
     if (revoked) {
       require(g.m_encryption.empty() && g.m_signing.m_key_id.empty() && !value.contains("proof"));
@@ -400,21 +410,23 @@ class approved_clients {
     const auto client    = ring.active_keys();
     require(from && until > from && until - from <= 900 && from >= client->m_not_before && until <= client->m_not_after);
     require(from >= local->m_not_before && until <= local->m_not_after && server.id() != ring.id());
-    require(local->m_identities.count(crypto_suite_id::xwing_composite) && local->m_identities.count(crypto_suite_id::xwing_p256));
-    require(client->m_identities.size() == 1 && client->m_identities.count(crypto_suite_id::xwing_p256));
+    require(client->m_identities.size() == 1);
+    const auto suite = client->m_identities.begin()->first;
+    require(suite == crypto_suite_id::xwing_p384 || suite == crypto_suite_id::xwing_p256);
+    require(local->m_identities.count(crypto_suite_id::xwing_composite) && local->m_identities.count(suite));
     byte_vector id;
     std::error_code ec;
     signing_key_id(id, authority, ec);
     require(!ec && base64url_encode(id) == pin);
     const nlohmann::json payload = {{"client", ring.fingerprint()}, {"not_after", until}, {"not_before", from},
-                                    {"server", server.fingerprint()}, {"suite", 3}, {"type", "workspace.webtty.session.approve"}, {"v", 1}};
+                                    {"server", server.fingerprint()}, {"suite", static_cast<std::uint32_t>(suite)}, {"type", "workspace.webtty.session.approve"}, {"v", 1}};
     const auto message = payload.dump();
     verify_workspace_signature(authority, byte_vector(message.begin(), message.end()), signature, ec);
     require(!ec);
     auto window = std::make_shared<endpoint_keyring>();
     window->m_not_before = from;
     window->m_not_after  = until;
-    const auto& signer = client->m_identities.at(crypto_suite_id::xwing_p256).m_signing;
+    const auto& signer = client->m_identities.at(suite).m_signing;
     require(window->active() && m_ids.insert(ring.id()).second && m_keys.emplace(signer.m_key_id, std::make_pair(window, signer.m_public_key)).second);
   }
 

@@ -67,7 +67,8 @@ WebTTY keyring. The current generation must be valid at load time.
 All recipients of a session key must support the same envelope format.
 For mutual authentication, provision both peers with the same signing
 algorithm. A composite identity requires both ML-DSA-65 and ECDSA P-384
-signatures on the session proof. A classical identity uses ECDSA P-256.
+signatures on the session proof. Classical signatures use an independent
+ECDSA key with P-384 and SHA-384 or P-256 and SHA-256.
 Verify the signing key and encryption key together when enrolling a peer.
 
 The P-256 envelope format allows interoperability with restricted peers.
@@ -84,8 +85,16 @@ Each side checks the active generation at handshake time.
 
 Use `--key-exchange` and `--authentication` to set independent constraints.
 `required` requires the hybrid mechanism, `disabled` allows only the classical
-mechanism and `preferred` ranks hybrid choices first. Use `--crypto-suites=4,3`
-to allow X-Wing with either signature type when both keys are provisioned.
+mechanism and `preferred` ranks hybrid choices first. With the same key
+exchange, the server prefers composite signatures, then P-384, then P-256.
+Use `--crypto-suites=4,7` to require X-Wing and exclude P-256 signatures.
+
+| Key exchange | Composite | ECDSA P-384 | ECDSA P-256 |
+| --- | --- | --- | --- |
+| X-Wing | 4 | 7 | 3 |
+| X25519 | 5 | 8 | 1 |
+| ECDH P-256 | 6 | 9 | 2 |
+
 Both endpoints authenticate the offers and selection. An incompatible
 policy or invalid proof stops the connection before command execution.
 

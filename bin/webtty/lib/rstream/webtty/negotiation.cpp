@@ -76,7 +76,7 @@ std::error_code make_offer(const std::optional<crypto_policy>& policy, const end
     }
     std::error_code ec;
     if (select_crypto_suite({id}, {id}, {rule}, ec)) {
-      if (fixed && id != crypto_suite_id::xwing_composite) {
+      if (fixed && id != crypto_suite_id::xwing_composite && suite.m_signature != signature_suite::ecdsa_p384_sha384) {
         offer.Clear();
         return {};
       }

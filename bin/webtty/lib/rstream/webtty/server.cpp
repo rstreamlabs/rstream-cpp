@@ -2391,7 +2391,7 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
   transcript.m_expires_at             = proof.expires_at();
   byte_vector expected_hash;
   std::error_code error_code;
-  hash_webtty_client_proof_transcript(expected_hash, transcript, error_code);
+  hash_webtty_client_proof_transcript(expected_hash, transcript, error_code, suite);
   if (error_code) {
     return error_code;
   }

@@ -370,6 +370,20 @@ inline byte_vector sign_webtty_server_admission_digest(const endpoint_identity& 
   return signature;
 }
 
+inline const char* admission_suite(signature_suite suite)
+{
+  switch (suite) {
+    case signature_suite::mldsa65_ecdsa_p384_sha512:
+      return "webtty-server-admission-mldsa65-ecdsa-p384-sha512-v1";
+    case signature_suite::ecdsa_p384_sha384:
+      return "webtty-server-admission-ecdsa-p384-sha384-v1";
+    case signature_suite::ecdsa_p256_sha256:
+      return "webtty-server-admission-ecdsa-p256-sha256-v1";
+    default:
+      throw std::runtime_error("unsupported WebTTY admission suite");
+  }
+}
+
 inline std::string create_server_admission_label(const server_enrollment& enrollment, const endpoint_identity& identity, const std::map<std::string, std::string>& labels)
 {
   auto now     = std::chrono::system_clock::now();
@@ -381,7 +395,7 @@ inline std::string create_server_admission_label(const server_enrollment& enroll
   }
   nlohmann::json proof = {
       {"version", 1},
-      {"suite", signing_suite_for(identity.m_signing.m_public_key) == signature_suite::mldsa65_ecdsa_p384_sha512 ? "webtty-server-admission-mldsa65-ecdsa-p384-sha512-v1" : "webtty-server-admission-ecdsa-p256-sha256-v1"},
+      {"suite", admission_suite(signing_suite_for(identity.m_signing.m_public_key))},
       {"workspace_id", enrollment.m_workspace_id},
       {"project_id", enrollment.m_project_id},
       {"server_id", enrollment.m_server_id},
@@ -393,10 +407,17 @@ inline std::string create_server_admission_label(const server_enrollment& enroll
       {"expires_at", expires},
       {"nonce", base64url_encode(nonce)},
   };
-  auto transcript                            = webtty_server_admission_transcript(proof);
-  unsigned char digest[SHA256_DIGEST_LENGTH] = {};
-  SHA256(transcript.data(), transcript.size(), digest);
-  proof["signature"] = base64url_encode(sign_webtty_server_admission_digest(identity, byte_vector(digest, digest + SHA256_DIGEST_LENGTH)));
+  const auto transcript = webtty_server_admission_transcript(proof);
+  byte_vector digest;
+  if (signing_suite_for(identity.m_signing.m_public_key) == signature_suite::ecdsa_p384_sha384) {
+    digest.resize(SHA384_DIGEST_LENGTH);
+    SHA384(transcript.data(), transcript.size(), digest.data());
+  }
+  else {
+    digest.resize(SHA256_DIGEST_LENGTH);
+    SHA256(transcript.data(), transcript.size(), digest.data());
+  }
+  proof["signature"] = base64url_encode(sign_webtty_server_admission_digest(identity, digest));
   auto serialized    = proof.dump();
   return base64url_encode(byte_vector(serialized.begin(), serialized.end()));
 }
@@ -436,7 +457,14 @@ inline std::string endpoint_format(const envelope_format& format, signature_suit
   if (suite == signature_suite::ecdsa_p256_sha256) {
     return canonical;
   }
-  return canonical.substr(0, canonical.size() - std::string("-ecdsa-p256-v1").size()) + "-mldsa65-ecdsa-p384-sha512-v1";
+  const auto prefix = canonical.substr(0, canonical.size() - std::string("-ecdsa-p256-v1").size());
+  if (suite == signature_suite::ecdsa_p384_sha384) {
+    return prefix + "-ecdsa-p384-sha384-v1";
+  }
+  if (suite != signature_suite::mldsa65_ecdsa_p384_sha512) {
+    throw std::runtime_error("unsupported WebTTY signing suite");
+  }
+  return prefix + "-mldsa65-ecdsa-p384-sha512-v1";
 }
 
 inline endpoint_identity identity_from_json(const nlohmann::json& json)

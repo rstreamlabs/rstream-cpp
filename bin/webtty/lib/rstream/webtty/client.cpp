@@ -1585,7 +1585,7 @@ std::error_code client::impl::verify_server_hello(const rstream::webtty::protobu
   }
   byte_vector expected_hash;
   std::error_code error_code;
-  hash_webtty_server_proof_transcript(expected_hash, transcript, error_code);
+  hash_webtty_server_proof_transcript(expected_hash, transcript, error_code, signing_suite_for(expected.m_signing_public_key));
   if (error_code) {
     return error_code;
   }
