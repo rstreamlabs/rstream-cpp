@@ -1,5 +1,7 @@
 ARG BASE=ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
 
+FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust
+
 FROM $BASE AS build
 
 ARG BUILD_TYPE="Release"
@@ -14,6 +16,7 @@ WORKDIR /rstream/build
 
 RUN apt-get update && apt-get -y install --no-install-recommends \
     build-essential \
+    ca-certificates \
     cmake \
     git \
     gzip \
@@ -23,6 +26,11 @@ RUN apt-get update && apt-get -y install --no-install-recommends \
     python3-dev \
     python3-pip \
     tar
+
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
+ENV PATH="/usr/local/cargo/bin:$PATH"
 
 RUN PIP_BREAK_SYSTEM_PACKAGES=1 python3 -m pip install --upgrade conan
 

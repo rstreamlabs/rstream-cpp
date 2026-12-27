@@ -12,6 +12,7 @@ WORKDIR /rstream/build
 
 RUN apk update && apk --update add \
     bash \
+    cargo \
     cmake \
     g++ \
     gcc \

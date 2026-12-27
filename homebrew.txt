@@ -12,5 +12,6 @@ openssl@3
 protobuf
 python-setuptools
 python3
+rust
 spdlog
 yaml-cpp
