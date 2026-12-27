@@ -526,7 +526,7 @@ inline endpoint_identity load_identity_file(const std::string& raw_path)
   return load_identity_json(read_identity_file(raw_path), "WebTTY identity file");
 }
 
-inline nlohmann::json read_keyring_document(const std::string& raw_path, bool secrets)
+inline nlohmann::json read_keyring_document(const std::string& raw_path, [[maybe_unused]] bool secrets)
 {
   const auto path   = expand_path(raw_path);
   const auto status = std::filesystem::symlink_status(path);
