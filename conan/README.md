@@ -48,6 +48,29 @@ process lifetime, keyed by its canonical path. Destroying a factory must not
 unload and later reload modules whose process-wide registries cannot be safely
 registered twice.
 
+## WebTTY cross-compilation
+
+WebTTY links a Rust static library into the native build. Native builds
+use the host toolchain. For a distribution build, `build-conan-cross.sh`
+selects a Rust target for each Conan host profile. Print the target without
+building, then install it in the Rust toolchain you use for packaging.
+
+```sh
+target=$(bash conan/webtty-rust-target.sh linux arm64 musl)
+rustup target add "$target"
+```
+
+Windows distribution builds use LLVM-MinGW and the `gnullvm` ABI. The
+native Windows build uses MSVC. Linux MIPS targets require the standard
+library sources. Install them with
+`rustup toolchain install nightly-2026-11-15 --profile minimal --component rust-src`.
+The wrapper selects this toolchain only for MIPS and Cargo builds the
+standard library for the selected ABI.
+
+The Docker builder and candidate workflow set `RSTREAM_INSTALL_RUST_TARGET=1`
+to install the required components in the build environment. For a custom
+CMake cross build, set `RSTREAM_WEBTTY_RUST_TARGET` to the matching triple.
+
 ## Conan dependency policy
 
 The public `rstream` Conan recipe must be consumable using public Conan Center

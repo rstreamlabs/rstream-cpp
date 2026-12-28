@@ -2,6 +2,8 @@ FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada1
 
 RUN apk update && apk add libstdc++
 
+FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust
+
 FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -47,6 +49,11 @@ RUN apt-get update && apt-get -y install --no-install-recommends musl-dev
 COPY --from=alpine /usr/lib/libstdc++.so.6 /usr/lib/*-linux-musl/libstdc++.so.6
 
 COPY --from=alpine /usr/lib/libgcc_s.so.1 /usr/lib/*-linux-musl/libgcc_s.so.1
+
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup RSTREAM_INSTALL_RUST_TARGET=1
+ENV PATH="/usr/local/cargo/bin:$PATH"
 
 # Install conan
 ARG CONAN_VERSION=2.34.0

@@ -47,6 +47,57 @@ For a workspace-managed server, use [device approval](https://rstream.io/docs/we
 The enrollment provides the trust material to verify each client's workspace
 credential. Use that trust path for workspace-managed clients.
 
+For [suite selection](../../../../docs/013-webtty.md#suite-selection)
+use `--keyring` for the local private file and `--authorized-client-keyring`
+for the verified public history of the peer. Keep these options separate
+from fixed identity files and registered server enrollment.
+
+The server verifies the public history and the current key pairs when
+loading an identity. A selective rotation preserves the other keys and
+their expiry. A revoked recipient is unavailable for replay. Reload the
+verified files after updates. A change of primary signing algorithm
+requires a new enrollment.
+
+## Approve multiple clients
+
+`--authorized-client-keyring` accepts a single public keyring or a JSON
+array of up to 64 approvals in the same file. Each array entry has a
+`keyring` containing the verified public document and an `authentication`
+rule. For example, combine two independently verified public files with
+`jq` before starting the server.
+
+```sh
+jq -s '[{keyring: .[0], authentication: "required"},
+        {keyring: .[1], authentication: "disabled"}]' \
+  operator.pub.json compatibility.pub.json > clients.json
+```
+
+The first identity must use composite signatures. The second can use
+only its classical session keys. Use `preferred` to approve all signing
+keys of a verified identity. A server-wide requirement still applies to every
+client. Use `--key-exchange required` to require X-Wing for both sessions.
+
+Protect the approval file against modification. The server rejects duplicate
+identities, shared signing keys and inactive approvals at startup. Expiry is
+checked again at admission. After a key change, rebuild the list from
+verified histories and reload the server.
+
+### Time-limited session approvals
+
+An unregistered listener can accept a signed admission file issued with
+`rstream webtty identity keyring approve-session`. Pin the independently
+verified workspace signing key ID with `--session-authority` or
+`e2e.sessionAuthority`. Set `--key-exchange required`, provide the local
+keyring with `--keyring` and pass the signed file to
+`--authorized-client-keyring`. The server needs a composite key and a
+separate ECDSA key matching the client. Each approval binds the exact
+server and client revisions to one suite, 7 for P-384 or 3 for P-256.
+
+The offline check limits new admissions to the approved window of at most
+15 minutes. Stop the listener to withdraw access immediately. Expiry and
+workspace changes do not terminate an existing offline session. Registered
+workspace-managed servers retain their own live authorization checks.
+
 ## Choose the execution account
 
 Use `spawn` for a child process under the server's account. Registered

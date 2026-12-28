@@ -13,6 +13,7 @@ Conan resolves third-party libraries and generates the CMake toolchain. CMake th
 | CMake and Ninja               | CMake 3.23 or newer for the generated user presets, and Ninja on `PATH`. The Conan recipe selects Ninja explicitly.                                        |
 | Git                           | Clone the source and retain its version history.                                                                                                           |
 | OpenSSL command-line tool | Issues the temporary certificate for the TLS passthrough example test. |
+| Rust and Cargo | Version 1.89 or newer for the WebTTY tools and tests. The SDK libraries and the tunnel target build without Cargo. |
 | Network access                | Conan needs its configured remotes for dependencies not already present in the local cache. The native library path uses public Conan Center dependencies. |
 
 On Windows, run the native build in a Developer PowerShell for Visual Studio so that the MSVC compiler and Windows SDK are available. On macOS, `xcode-select --install` installs the command-line compiler and platform tools.
@@ -23,7 +24,15 @@ Check the toolchain before building:
 conan --version
 cmake --version
 ninja --version
+rustc --version
+cargo --version
 ```
+
+The first WebTTY build downloads the dependencies pinned in
+`bin/webtty/crypto/Cargo.lock`. For an offline build, run
+`cargo fetch --locked --manifest-path bin/webtty/crypto/Cargo.toml`
+in the checkout before disconnecting. For distribution builds, see
+[WebTTY cross-compilation](../conan/README.md#webtty-cross-compilation).
 
 ## Configure a native checkout
 

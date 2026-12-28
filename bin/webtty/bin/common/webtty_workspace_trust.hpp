@@ -133,7 +133,7 @@ inline void verify_workspace_signature(const std::string& public_signing_key, co
   auto sig        = rstream::webtty::cli::base64url_decode(signature, 0, label + " signature");
   auto canonical  = workspace_canonical_json(payload);
   std::error_code error_code;
-  rstream::webtty::verify_p256_sha256_signature(public_key, rstream::webtty::byte_vector(canonical.begin(), canonical.end()), sig, error_code);
+  rstream::webtty::verify_workspace_signature(public_key, rstream::webtty::byte_vector(canonical.begin(), canonical.end()), sig, error_code);
   if (error_code) {
     throw std::runtime_error(label + " signature is invalid");
   }
@@ -207,6 +207,9 @@ inline boost::optional<rstream::webtty::byte_vector> verify_workspace_client_cre
   auto device_public_signing_key = workspace_json_string(payload, "device_public_signing_key");
   if (public_signing_key.empty() || public_signing_key != device_public_signing_key) {
     throw std::runtime_error("workspace-managed WebTTY client credential signing key does not match trusted device");
+  }
+  if ((public_signing_key.size() == 2732) != (enrollment.m_workspace_trust_public_signing_key.size() == 2732)) {
+    throw std::runtime_error("workspace-managed WebTTY device and keyset signature profiles do not match");
   }
   auto public_signing_key_bytes = rstream::webtty::cli::base64url_decode(public_signing_key, 0, "workspace-managed WebTTY client signing public key");
   if (public_signing_key_bytes != client_public_key) {

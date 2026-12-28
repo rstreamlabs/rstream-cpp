@@ -7,6 +7,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -31,23 +32,66 @@ void parse_execution_mode(execution_mode& dst, const std::string& src);
 using byte_vector = std::vector<unsigned char>;
 
 enum class payload_cipher_suite {
-  unspecified       = 0,
-  aes_256_gcm       = 1,
-  chacha20_poly1305 = 2
+  unspecified              = 0,
+  aes_256_gcm              = 1,
+  chacha20_poly1305        = 2,
+  aes_256_gcm_random_nonce = 3
 };
 
 enum class key_envelope_suite {
   unspecified                               = 0,
   hpke_x25519_hkdf_sha256_aes_256_gcm       = 1,
-  hpke_x25519_hkdf_sha256_chacha20_poly1305 = 2
+  hpke_x25519_hkdf_sha256_chacha20_poly1305 = 2,
+  p256_hkdf_sha256_aes_256_gcm_random_nonce = 3,
+  hpke_xwing_hkdf_sha256_aes_256_gcm        = 4
+};
+
+constexpr payload_cipher_suite payload_suite_for(key_envelope_suite suite)
+{
+  switch (suite) {
+    case key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce:
+      return payload_cipher_suite::aes_256_gcm_random_nonce;
+    case key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm:
+    case key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm:
+      return payload_cipher_suite::aes_256_gcm;
+    default:
+      return payload_cipher_suite::unspecified;
+  }
+}
+
+enum class crypto_suite_id : std::uint32_t {
+  x25519_p256      = 1,
+  p256_p256        = 2,
+  xwing_p256       = 3,
+  xwing_composite  = 4,
+  x25519_composite = 5,
+  p256_composite   = 6,
+  xwing_p384       = 7,
+  x25519_p384      = 8,
+  p256_p384        = 9
+};
+
+enum class post_quantum_policy {
+  preferred,
+  required,
+  disabled
+};
+
+struct crypto_policy {
+  post_quantum_policy m_key_exchange   = post_quantum_policy::preferred;
+  post_quantum_policy m_authentication = post_quantum_policy::preferred;
+  std::optional<std::vector<crypto_suite_id>> m_suites;
 };
 
 enum class protocol_version {
-  webtty_1 = 1
+  webtty_1 = 1,
+  webtty_2 = 2
 };
 
 enum class signature_suite {
-  ecdsa_p256_sha256 = 1
+  ecdsa_p256_sha256         = 1,
+  mldsa65_ecdsa_p384_sha512 = 2,
+  ecdsa_p384_sha384         = 3
 };
 
 enum class auth_requirement {
@@ -89,6 +133,9 @@ struct encrypted_payload {
 };
 
 struct client_proof_transcript {
+  std::string m_client_device_id;
+  std::string m_client_browser_id;
+  byte_vector m_negotiation_hash;
   protocol_version m_protocol_version = protocol_version::webtty_1;
   std::string m_transport;
   std::string m_workspace_id;
@@ -113,6 +160,7 @@ struct client_proof_transcript {
 };
 
 struct server_proof_transcript {
+  byte_vector m_negotiation_hash;
   protocol_version m_protocol_version = protocol_version::webtty_1;
   std::string m_transport;
   std::string m_workspace_id;
@@ -128,14 +176,16 @@ struct server_proof_transcript {
   std::vector<signature_suite> m_signature_suites;
 };
 
-void hash_webtty_client_proof_transcript(byte_vector& dst, const client_proof_transcript& transcript, std::error_code& error_code);
+void hash_webtty_client_proof_transcript(byte_vector& dst, const client_proof_transcript& transcript, std::error_code& error_code, signature_suite suite = signature_suite::ecdsa_p256_sha256);
 
-void hash_webtty_server_proof_transcript(byte_vector& dst, const server_proof_transcript& transcript, std::error_code& error_code);
+void hash_webtty_server_proof_transcript(byte_vector& dst, const server_proof_transcript& transcript, std::error_code& error_code, signature_suite suite = signature_suite::ecdsa_p256_sha256);
 
 void sign_webtty_client_proof_transcript(byte_vector& transcript_hash, byte_vector& signature, const struct signing_identity& identity, const client_proof_transcript& transcript, std::error_code& error_code);
 
 void sign_webtty_server_proof_transcript(byte_vector& transcript_hash, byte_vector& signature, const struct signing_identity& identity, const server_proof_transcript& transcript, std::error_code& error_code);
 
+void verify_p256_der_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
+void verify_workspace_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
 void verify_p256_sha256_signature(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
 
 void verify_webtty_client_proof_transcript(const byte_vector& public_key, const client_proof_transcript& transcript, const byte_vector& signature, std::error_code& error_code);
@@ -168,6 +218,7 @@ struct e2e_identity {
   byte_vector m_key_id;
   byte_vector m_public_key;
   byte_vector m_private_key;
+  key_envelope_suite m_key_envelope_suite = key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm;
 };
 
 struct signing_identity {
@@ -186,6 +237,15 @@ struct endpoint_identity_public {
   byte_vector m_encryption_public_key;
   byte_vector m_signing_key_id;
   byte_vector m_signing_public_key;
+  key_envelope_suite m_key_envelope_suite = key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm;
+};
+
+struct endpoint_keyring {
+  std::uint64_t m_not_before = 0;
+  std::uint64_t m_not_after  = 0;
+  std::map<crypto_suite_id, endpoint_identity> m_identities;
+
+  bool active() const;
 };
 
 struct e2e_recipient {
@@ -203,12 +263,20 @@ struct e2e_payload_crypto_config {
 };
 
 void generate_e2e_identity(e2e_identity& dst, std::error_code& error_code);
+void generate_e2e_identity(e2e_identity& dst, key_envelope_suite suite, std::error_code& error_code);
 
 void e2e_identity_from_private_key(e2e_identity& dst, const byte_vector& private_key, std::error_code& error_code);
+void e2e_identity_from_private_key(e2e_identity& dst, const byte_vector& private_key, key_envelope_suite suite, std::error_code& error_code);
 
+bool valid_encryption_public_key(key_envelope_suite suite, const byte_vector& public_key);
 void e2e_key_id(byte_vector& dst, const byte_vector& public_key, std::error_code& error_code);
 
+signature_suite signing_suite_for(const byte_vector& public_key);
+void sign_webtty_digest(byte_vector& signature, const signing_identity& identity, const byte_vector& digest, std::error_code& error_code);
+void verify_webtty_message(const byte_vector& public_key, const byte_vector& message, const byte_vector& signature, std::error_code& error_code);
+void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, signature_suite signing, std::error_code& error_code);
 void generate_endpoint_identity(endpoint_identity& dst, std::error_code& error_code);
+void generate_endpoint_identity(endpoint_identity& dst, key_envelope_suite suite, std::error_code& error_code);
 
 void signing_identity_from_private_key(signing_identity& dst, const byte_vector& private_key, std::error_code& error_code);
 
@@ -339,6 +407,9 @@ struct settings_client {
   boost::optional<endpoint_identity_public> m_expected_server_identity = boost::none;
   byte_vector m_client_credential                                      = {};
   std::string m_client_principal_id                                    = {};
+  std::optional<crypto_policy> m_crypto_policy{};
+  std::shared_ptr<const endpoint_keyring> m_keyring{};
+  std::shared_ptr<const endpoint_keyring> m_server_keyring{};
 };
 
 struct settings_server {
@@ -359,6 +430,8 @@ struct settings_server {
   std::string m_workspace_id                                                                                                                 = {};
   std::string m_project_id                                                                                                                   = {};
   std::string m_server_id                                                                                                                    = {};
+  std::optional<crypto_policy> m_crypto_policy{};
+  std::shared_ptr<const endpoint_keyring> m_keyring{};
 };
 
 struct terminal_size {

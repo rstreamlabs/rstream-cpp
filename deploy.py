@@ -85,6 +85,7 @@ def is_windows_system_library(name):
     return name in {
         "advapi32.dll",
         "bcrypt.dll",
+        "bcryptprimitives.dll",
         "crypt32.dll",
         "dbghelp.dll",
         "dnsapi.dll",

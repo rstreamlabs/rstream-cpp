@@ -33,6 +33,20 @@ void expect_error(F&& call, const std::string& message)
   throw std::runtime_error("expected discovery error: " + message);
 }
 
+void check_discovery_resolver()
+{
+  // Load the TCP plugin before timing discovery. A cold load can otherwise
+  // exhaust the request deadline before the test peer gets a connection.
+  boost::asio::io_context context;
+  rstream::io::stream::resolver resolver(context.get_executor());
+  bool resolved = false;
+  resolver.async_resolve("tcp://127.0.0.1:1", [&](const boost::system::error_code& error, const auto& endpoints) {
+    resolved = !error && !endpoints.empty();
+  });
+  context.run();
+  assert(resolved);
+}
+
 void check_engine_discovery_io(const std::string& mode)
 {
   boost::asio::io_context context;
@@ -102,6 +116,7 @@ void check_explicit_engine_requires_explicit_auth_before_io()
 int main()
 {
   check_explicit_engine_requires_explicit_auth_before_io();
+  check_discovery_resolver();
   for (const auto& mode : {"ok", "denied", "malformed", "oversized", "cancel", "timeout"}) {
     check_engine_discovery_io(mode);
   }

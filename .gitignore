@@ -8,3 +8,4 @@ CMakeUserPresets.json
 out/
 xcode/
 *.profraw
+/bin/webtty/crypto/target/

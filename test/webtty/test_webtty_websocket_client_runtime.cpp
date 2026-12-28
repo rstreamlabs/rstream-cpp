@@ -355,7 +355,7 @@ static protobuf::Message server_hello_message(const rstream::webtty::endpoint_id
   transcript.m_session_id               = session_id;
   transcript.m_server_signing_key_id    = public_identity.m_signing_key_id;
   transcript.m_server_encryption_key_id = public_identity.m_encryption_key_id;
-  transcript.m_server_nonce             = bytes_from_string("websocket-client-runtime-server-nonce");
+  transcript.m_server_nonce             = rstream::webtty::byte_vector(32, 0x4e);
   transcript.m_auth_requirement         = rstream::webtty::auth_requirement::client_proof;
   transcript.m_payload_suites           = {rstream::webtty::payload_cipher_suite::aes_256_gcm};
   transcript.m_key_envelope_suites      = {rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm};
@@ -605,7 +605,7 @@ class fake_e2e_websocket_server {
         m_expected_client_credential(expected_client_credential)
   {
     std::error_code error_code;
-    rstream::webtty::generate_endpoint_identity(m_identity, error_code);
+    rstream::webtty::generate_endpoint_identity(m_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
     assert(!error_code);
   }
 
@@ -858,7 +858,7 @@ static void check_websocket_client_e2e_sends_encrypted_stdin()
 {
   std::error_code error_code;
   rstream::webtty::endpoint_identity client_identity;
-  rstream::webtty::generate_endpoint_identity(client_identity, error_code);
+  rstream::webtty::generate_endpoint_identity(client_identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   const auto client_credential = std::string("{\"type\":\"test.workspace.credential\",\"v\":1}");
   fake_e2e_websocket_server server(client_identity, client_credential);

@@ -21,6 +21,69 @@ class ReleaseWorkflowTest(unittest.TestCase):
             Path("release-please-config.json").read_text(encoding="utf-8")
         )
 
+    def test_rust_prerequisites_are_local_to_webtty(self) -> None:
+        crypto = Path("bin/webtty/crypto").resolve().as_posix()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "CMakeLists.txt").write_text(
+                textwrap.dedent(f"""\
+                    cmake_minimum_required(VERSION 3.23)
+                    project(WebTTYPrerequisites LANGUAGES C)
+                    add_subdirectory("{crypto}" crypto)
+                    add_executable(unrelated main.c)
+                    add_executable(terminal main.c)
+                    target_link_libraries(terminal PRIVATE rstream-webtty-crypto)
+                    """),
+                encoding="utf-8",
+            )
+            (root / "main.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            for case, flags, expected in (
+                ("native", ["-DRSTREAM_CARGO:FILEPATH="], "Rust and Cargo"),
+                (
+                    "cross",
+                    ["-DCMAKE_SYSTEM_NAME=Linux", "-DRSTREAM_WEBTTY_RUST_TARGET="],
+                    "RSTREAM_WEBTTY_RUST_TARGET",
+                ),
+            ):
+                with self.subTest(case=case):
+                    build = root / case
+                    subprocess.run(["cmake", "-S", root, "-B", build, *flags], check=True)
+                    command = ["cmake", "--build", build, "--target"]
+                    subprocess.run([*command, "unrelated"], check=True)
+                    failed = subprocess.run(
+                        [*command, "terminal"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                    )
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn(expected, failed.stdout)
+
+    def test_webtty_cross_targets(self) -> None:
+        cross = Path("build-conan-cross.sh").read_text(encoding="utf-8")
+        supported = set(
+            subprocess.check_output(["rustc", "--print", "target-list"], text=True).split()
+        )
+        for system in ("windows", "linux", "macos"):
+            prefix = f"default_{system}_archs=("
+            items = next(line for line in cross.splitlines() if line.startswith(prefix))
+            architectures = items.removeprefix(prefix).removesuffix(")").replace('"', "").split()
+            for arch in architectures:
+                for libc in (("glibc", "musl") if system == "linux" else ("native",)):
+                    with self.subTest(system=system, arch=arch, libc=libc):
+                        target = subprocess.check_output(
+                            ["bash", "conan/webtty-rust-target.sh", system, arch, libc],
+                            text=True,
+                        ).strip()
+                        self.assertIn(target, supported)
+                        if system == "linux":
+                            self.assertIn("musl" if libc == "musl" else "gnu", target)
+                            self.assertEqual(arch.endswith("hf"), target.endswith("hf"))
+                        elif system == "windows":
+                            self.assertTrue(target.endswith("-pc-windows-gnullvm"))
+                        else:
+                            self.assertTrue(target.endswith("-apple-darwin"))
+
     def test_build_and_reliability_share_static_analysis(self) -> None:
         workflows = Path(".github/workflows")
         for name in ("build.yml", "reliability.yml"):

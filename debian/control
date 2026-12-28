@@ -3,6 +3,7 @@ Section: misc
 Priority: extra
 Maintainer: rstream labs <hello@rstream.io>
 Build-Depends:
+ cargo (>= 1.89) | cargo-1.91,
  ccache,
  clang-tidy,
  cmake,
@@ -26,6 +27,7 @@ Build-Depends:
  python3-dev,
  python3-pip,
  python3-setuptools,
+ rustc (>= 1.89) | rustc-1.91,
 Standards-Version: 3.9.6
 
 Package: librstream-dev

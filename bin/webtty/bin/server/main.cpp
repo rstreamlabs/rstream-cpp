@@ -49,6 +49,12 @@ options:
   --allow-unauthenticated     allow unauthenticated local WebTTY access
   --e2e                       require end-to-end encrypted WebTTY terminal content
   --identity=ARG              named local WebTTY server identity
+  --keyring=ARG               private WebTTY keyring for authenticated negotiation
+  --key-exchange=ARG          post-quantum key exchange (preferred, required, disabled)
+  --authentication=ARG        post-quantum authentication (preferred, required, disabled)
+  --crypto-suites=ARG         comma-separated WebTTY suite IDs
+  --session-authority=ARG     pinned workspace signing key ID for session-only approvals
+  --authorized-client-keyring=ARG  trusted public client keyring or list of approved keyrings
   --identity-file=ARG         local WebTTY server identity file
   --authorized-client-key=ARG authorized WebTTY client signing key (may be specified multiple times)
   --authorized-clients-file=ARG authorized WebTTY client keys file
@@ -100,6 +106,22 @@ int run(int argc, char** argv)
   if (args.at("--no-publish").asBool()) {
     publish = false;
   }
+  const auto crypto_option = [&](const std::string& name) -> std::string {
+    const auto& value = args.at(name);
+    if (!value) {
+      return {};
+    }
+    if (value.asString().empty()) {
+      throw std::runtime_error(name + " requires a value");
+    }
+    return value.asString();
+  };
+  auto keyring                       = crypto_option("--keyring");
+  auto session_authority             = crypto_option("--session-authority");
+  auto authorized_client_keyring     = crypto_option("--authorized-client-keyring");
+  auto key_exchange                  = crypto_option("--key-exchange");
+  auto authentication                = crypto_option("--authentication");
+  auto crypto_suites                 = crypto_option("--crypto-suites");
   auto config_path_value             = args.at("--webtty-config") ? args.at("--webtty-config").asString() : "";
   auto config_path                   = rstream::webtty::cli::config_path_from_arg_or_env(config_path_value);
   std::string server_id              = args.at("--server-id") ? args.at("--server-id").asString() : "";
@@ -122,6 +144,42 @@ int run(int argc, char** argv)
   bool execution_mode_explicit     = rstream::webtty::cli::argv_has(argc, argv, "--execution-mode");
   if (!config_path.empty()) {
     auto config = rstream::webtty::cli::load_server_runtime_config(config_path);
+    if (keyring.empty() && config.m_keyring) {
+      keyring = *config.m_keyring;
+      if (keyring.empty()) {
+        throw std::runtime_error("empty WebTTY keyring configuration");
+      }
+    }
+    if (session_authority.empty() && config.m_session_authority) {
+      session_authority = *config.m_session_authority;
+      if (session_authority.empty()) {
+        throw std::runtime_error("empty WebTTY session authority");
+      }
+    }
+    if (authorized_client_keyring.empty() && config.m_authorized_client_keyring) {
+      authorized_client_keyring = *config.m_authorized_client_keyring;
+      if (authorized_client_keyring.empty()) {
+        throw std::runtime_error("empty WebTTY authorized-client-keyring configuration");
+      }
+    }
+    if (key_exchange.empty() && config.m_key_exchange) {
+      key_exchange = *config.m_key_exchange;
+      if (key_exchange.empty()) {
+        throw std::runtime_error("empty WebTTY key-exchange configuration");
+      }
+    }
+    if (authentication.empty() && config.m_authentication) {
+      authentication = *config.m_authentication;
+      if (authentication.empty()) {
+        throw std::runtime_error("empty WebTTY authentication configuration");
+      }
+    }
+    if (crypto_suites.empty() && config.m_crypto_suites) {
+      crypto_suites = *config.m_crypto_suites;
+      if (crypto_suites.empty()) {
+        throw std::runtime_error("empty WebTTY crypto-suites configuration");
+      }
+    }
     if (!rstream::webtty::cli::argv_has(argc, argv, "--uri") && config.m_uri) {
       uri = *config.m_uri;
     }
@@ -284,7 +342,13 @@ int run(int argc, char** argv)
     registered_identity = inline_identity ? *inline_identity : rstream::webtty::cli::load_identity_file(identity_file);
     rstream::webtty::cli::validate_identity_matches_enrollment(*registered_identity, *enrollment);
   }
-  const bool e2e_active                  = e2e_requested || inline_identity || identity_file_configured || !authorized_client_keys.empty() || (enrollment && rstream::webtty::cli::enrollment_requires_e2e(*enrollment));
+  if (!keyring.empty() && (enrollment || identity_file_configured || inline_identity)) {
+    throw std::runtime_error("--keyring cannot override a single or enrolled identity");
+  }
+  if (!authorized_client_keyring.empty() && (enrollment || !authorized_clients_file.empty() || !authorized_client_keys.empty())) {
+    throw std::runtime_error("--authorized-client-keyring cannot override another authorization source");
+  }
+  const bool e2e_active                  = !keyring.empty() || e2e_requested || inline_identity || identity_file_configured || !authorized_client_keys.empty() || (enrollment && rstream::webtty::cli::enrollment_requires_e2e(*enrollment));
   rstream::webtty::server::config config = {
       .m_address       = rstream::io::address(uri),
       .m_protocol_type = protocol_type,
@@ -306,14 +370,29 @@ int run(int argc, char** argv)
       .m_allow_client_user   = allow_client_user,
       .m_auth_token          = auth_token_option,
   };
+  settings.m_crypto_policy = rstream::webtty::cli::runtime_crypto_policy(key_exchange, authentication, crypto_suites);
+  if (!e2e_active && (settings.m_crypto_policy || !authorized_client_keyring.empty())) {
+    throw std::runtime_error("WebTTY cryptographic policy requires end-to-end encryption");
+  }
+  if (!session_authority.empty() && (keyring.empty() || authorized_client_keyring.empty() || key_exchange != "required" || authentication == "required")) {
+    throw std::runtime_error("session approvals require an X-Wing server and compatible client authentication");
+  }
   if (e2e_active) {
-    if (identity_file.empty() && !inline_identity) {
-      identity_file = rstream::webtty::cli::default_identity_path("default");
+    std::optional<rstream::webtty::cli::identity_keyring> ring;
+    if (!keyring.empty()) {
+      ring               = rstream::webtty::cli::load_keyring(keyring, true);
+      settings.m_keyring = ring->active_keys();
+      host_key_id        = ring->id();
     }
-    auto identity                      = registered_identity ? *registered_identity : (inline_identity ? *inline_identity : rstream::webtty::cli::load_identity_file_or_create(identity_file));
-    host_key_id                        = rstream::webtty::cli::base64url_encode(identity.m_encryption.m_key_id);
-    settings.m_payload_crypto_resolver = rstream::webtty::make_e2e_server_payload_crypto_resolver(identity.m_encryption);
-    settings.m_endpoint_identity       = identity;
+    else {
+      if (identity_file.empty() && !inline_identity) {
+        identity_file = rstream::webtty::cli::default_identity_path("default");
+      }
+      auto identity                      = registered_identity ? *registered_identity : (inline_identity ? *inline_identity : rstream::webtty::cli::load_identity_file_or_create(identity_file));
+      host_key_id                        = rstream::webtty::cli::base64url_encode(identity.m_encryption.m_key_id);
+      settings.m_payload_crypto_resolver = rstream::webtty::make_e2e_server_payload_crypto_resolver(identity.m_encryption);
+      settings.m_endpoint_identity       = identity;
+    }
     settings.m_require_client_proof    = true;
     settings.m_workspace_id            = enrollment ? enrollment->m_workspace_id : "";
     settings.m_project_id              = enrollment ? enrollment->m_project_id : "";
@@ -328,7 +407,13 @@ int run(int argc, char** argv)
         return rstream::webtty::cli::verify_workspace_client_credential(enrollment_value, client_key_id, client_public_key, credential);
       };
     }
-    if (!(enrollment && enrollment->m_encryption_policy == "workspace_managed")) {
+    if (!authorized_client_keyring.empty()) {
+      const auto document = rstream::webtty::cli::read_keyring_document(authorized_client_keyring, false);
+      settings.m_authorized_client_signing_key_resolver = [trusted = rstream::webtty::cli::approved_clients::parse(document, session_authority, ring ? &*ring : nullptr)](const rstream::webtty::byte_vector& id) {
+        return trusted.resolve(id);
+      };
+    }
+    else if (!(enrollment && enrollment->m_encryption_policy == "workspace_managed")) {
       for (const auto& value : authorized_client_keys) {
         auto parsed = rstream::webtty::cli::parse_authorized_client_key(value);
         auto key    = std::string(parsed.first.begin(), parsed.first.end());

@@ -45,3 +45,10 @@ regexes = [
   '''^\s*"webtty_key_algorithm": "webtty\-x25519\-hpke\-v1",?\s*$''',
   '''^\s*"workspaceTrustPublicSigningKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfoGYkhxUisoYO8degyYPWrlYIHmY1fLbmax8Kd42lJwI9WAoeC6z7wCzBhAInxSkBnKwZGBsdTwZwaCsUWlRIg",?\s*$''',
 ]
+
+[[rules.allowlists]]
+description = "Public X-Wing algorithm identifier in the browser approval vector"
+condition = "AND"
+paths = ['''^test/webtty/fixtures/workspace-hybrid-browser\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"webtty_key_algorithm": "webtty-xwing-hpke-v1",$''']

@@ -2,5 +2,6 @@
 
 # process subdirectories
 
+add_subdirectory(crypto)
 add_subdirectory(lib)
 add_subdirectory(bin)

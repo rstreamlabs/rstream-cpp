@@ -88,6 +88,7 @@
 #include "detail/convert.hpp"
 #include "detail/process.hpp"
 #include "error.hpp"
+#include "negotiation.hpp"
 #include "stream.hpp"
 #include "webtty.hpp"
 
@@ -194,10 +195,10 @@ void to_proto(rstream::webtty::protobuf::EndpointIdentity& dst, const endpoint_i
 {
   dst.set_signing_key_id(string_from_bytes(src.m_signing_key_id));
   dst.set_signing_public_key(string_from_bytes(src.m_signing_public_key));
-  dst.set_signature_suite(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
+  dst.set_signature_suite(static_cast<rstream::webtty::protobuf::SignatureSuite>(signing_suite_for(src.m_signing_public_key)));
   dst.set_encryption_key_id(string_from_bytes(src.m_encryption_key_id));
   dst.set_encryption_public_key(string_from_bytes(src.m_encryption_public_key));
-  dst.set_key_envelope_suite(rstream::webtty::protobuf::KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_AES_256_GCM);
+  dst.set_key_envelope_suite(static_cast<rstream::webtty::protobuf::KeyEnvelopeSuite>(src.m_key_envelope_suite));
 }
 
 void to_proto(rstream::webtty::protobuf::PayloadCrypto& dst, const payload_crypto_metadata& src)
@@ -667,7 +668,9 @@ class RSTREAM_GNUC_INTERNAL server::impl::session : public std::enable_shared_fr
 
   boost::asio::strand<executor_type> m_strand;
 
-  const settings_server m_settings;
+  settings_server m_settings;
+  rstream::webtty::protobuf::CryptoOffer m_offer;
+  rstream::webtty::protobuf::CryptoSelection m_selection;
 
   socket_type m_socket;
 
@@ -1700,7 +1703,11 @@ void server::impl::session::do_open()
     on_error(error::code::client_proof_required);
     return;
   }
-  if (m_settings.m_endpoint_identity) {
+  if (const auto ec = plan_session(m_settings, m_offer)) {
+    on_error(ec);
+    return;
+  }
+  if (m_settings.m_endpoint_identity && !m_offer.suites_size()) {
     do_send_server_hello();
   }
   do_read_incoming_message();
@@ -1722,6 +1729,10 @@ void server::impl::session::do_send_server_hello()
   auto public_identity    = public_endpoint_identity(*m_settings.m_endpoint_identity);
   m_server_signing_key_id = bytes_to_hex(public_identity.m_signing_key_id);
   server_proof_transcript transcript;
+  if (m_selection.has_client()) {
+    transcript.m_protocol_version = protocol_version::webtty_2;
+    transcript.m_negotiation_hash = negotiation_digest(m_selection);
+  }
   transcript.m_transport                = transport_string(m_protocol_type);
   transcript.m_workspace_id             = m_settings.m_workspace_id;
   transcript.m_project_id               = m_settings.m_project_id;
@@ -1731,9 +1742,9 @@ void server::impl::session::do_send_server_hello()
   transcript.m_server_encryption_key_id = public_identity.m_encryption_key_id;
   transcript.m_server_nonce             = m_server_nonce;
   transcript.m_auth_requirement         = m_settings.m_require_client_proof ? auth_requirement::client_proof : auth_requirement::none;
-  transcript.m_payload_suites           = {payload_cipher_suite::aes_256_gcm};
-  transcript.m_key_envelope_suites      = {key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm};
-  transcript.m_signature_suites         = {signature_suite::ecdsa_p256_sha256};
+  transcript.m_payload_suites           = {payload_suite_for(public_identity.m_key_envelope_suite)};
+  transcript.m_key_envelope_suites      = {public_identity.m_key_envelope_suite};
+  transcript.m_signature_suites         = {signing_suite_for(public_identity.m_signing_public_key)};
   byte_vector transcript_hash;
   byte_vector signature;
   std::error_code error_code;
@@ -1744,12 +1755,15 @@ void server::impl::session::do_send_server_hello()
   }
   rstream::webtty::protobuf::Message message;
   auto hello = message.mutable_server_hello();
-  hello->set_protocol_version(rstream::webtty::protobuf::PROTOCOL_VERSION_WEBTTY_1);
+  hello->set_protocol_version(static_cast<protobuf::ProtocolVersion>(transcript.m_protocol_version));
+  if (m_selection.has_client()) {
+    *hello->mutable_selection() = m_selection;
+  }
   hello->set_session_nonce(string_from_bytes(m_server_nonce));
   to_proto(*hello->mutable_server_identity(), public_identity);
-  hello->add_payload_suites(rstream::webtty::protobuf::PAYLOAD_CIPHER_SUITE_AES_256_GCM);
-  hello->add_key_envelope_suites(rstream::webtty::protobuf::KEY_ENVELOPE_SUITE_HPKE_X25519_HKDF_SHA256_AES_256_GCM);
-  hello->add_signature_suites(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
+  hello->add_payload_suites(static_cast<rstream::webtty::protobuf::PayloadCipherSuite>(transcript.m_payload_suites.front()));
+  hello->add_key_envelope_suites(static_cast<rstream::webtty::protobuf::KeyEnvelopeSuite>(public_identity.m_key_envelope_suite));
+  hello->add_signature_suites(static_cast<rstream::webtty::protobuf::SignatureSuite>(transcript.m_signature_suites.front()));
   hello->set_auth_requirement(m_settings.m_require_client_proof ? rstream::webtty::protobuf::AUTH_REQUIREMENT_CLIENT_PROOF : rstream::webtty::protobuf::AUTH_REQUIREMENT_NONE);
   if (!m_settings.m_workspace_id.empty()) {
     hello->mutable_workspace_id()->set_value(m_settings.m_workspace_id);
@@ -1762,7 +1776,7 @@ void server::impl::session::do_send_server_hello()
   }
   hello->set_session_id(m_session_id);
   auto proof = hello->mutable_server_proof();
-  proof->set_signature_suite(rstream::webtty::protobuf::SIGNATURE_SUITE_ECDSA_P256_SHA256);
+  proof->set_signature_suite(static_cast<rstream::webtty::protobuf::SignatureSuite>(transcript.m_signature_suites.front()));
   proof->set_signing_key_id(string_from_bytes(public_identity.m_signing_key_id));
   proof->set_transcript_hash(string_from_bytes(transcript_hash));
   proof->set_signature(string_from_bytes(signature));
@@ -2275,6 +2289,13 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
     return error::code::client_proof_invalid;
   }
   auto client_public_key = bytes_from_string(proof.signing_public_key());
+  const auto suite       = signing_suite_for(client_public_key);
+  byte_vector expected_id;
+  std::error_code key_error;
+  signing_key_id(expected_id, client_public_key, key_error);
+  if (key_error || client_key_id != expected_id || suite != signing_suite_for(m_settings.m_endpoint_identity->m_signing.m_public_key) || static_cast<signature_suite>(proof.signature_suite()) != suite) {
+    return error::code::client_proof_invalid;
+  }
   auto credential        = proof.has_credential() ? bytes_from_string(proof.credential().value()) : byte_vector{};
   auto it                = m_settings.m_authorized_client_signing_keys.find(string_from_bytes(client_key_id));
   byte_vector authorized_public_key;
@@ -2318,7 +2339,7 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
     return error::code::client_proof_invalid;
   }
   auto now = std::chrono::system_clock::now();
-  if (expires_at < now || issued_at > now + std::chrono::seconds(5) || expires_at - issued_at > std::chrono::seconds(30)) {
+  if (expires_at <= issued_at || expires_at <= now || issued_at > now + std::chrono::seconds(5) || expires_at - issued_at > std::chrono::seconds(30)) {
     m_logger->debug("WebTTY client proof rejected: proof time window is invalid [issued_at: {}, expires_at: {}]",
                     proof.issued_at(),
                     proof.expires_at());
@@ -2330,6 +2351,12 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
   }
   auto server_public = public_endpoint_identity(*m_settings.m_endpoint_identity);
   client_proof_transcript transcript;
+  if (m_selection.has_client()) {
+    transcript.m_protocol_version = protocol_version::webtty_2;
+    transcript.m_negotiation_hash = negotiation_digest(m_selection);
+  }
+  transcript.m_client_browser_id        = string_from_value(proof.browser_id());
+  transcript.m_client_device_id         = string_from_value(proof.device_id());
   transcript.m_transport                = transport_string(m_protocol_type);
   transcript.m_workspace_id             = m_settings.m_workspace_id;
   transcript.m_project_id               = m_settings.m_project_id;
@@ -2339,8 +2366,11 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
   transcript.m_server_encryption_key_id = server_public.m_encryption_key_id;
   transcript.m_server_nonce             = m_server_nonce;
   transcript.m_auth_requirement         = auth_requirement::client_proof;
-  transcript.m_payload_suite            = payload_cipher_suite::aes_256_gcm;
-  transcript.m_key_envelope_suite       = key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm;
+  transcript.m_payload_suite            = payload_suite_for(server_public.m_key_envelope_suite);
+  transcript.m_key_envelope_suite       = server_public.m_key_envelope_suite;
+  if (open.has_session_key_grant() && (static_cast<key_envelope_suite>(grant.key_envelope_suite()) != transcript.m_key_envelope_suite || static_cast<payload_cipher_suite>(grant.payload_suite()) != transcript.m_payload_suite)) {
+    return error::code::client_proof_invalid;
+  }
   if (!hash_proto_message(transcript.m_session_key_grant_hash, grant)) {
     m_logger->debug("WebTTY client proof rejected: failed to hash session key grant");
     return error::code::protocol_error;
@@ -2361,7 +2391,7 @@ std::error_code server::impl::session::verify_client_proof(const rstream::webtty
   transcript.m_expires_at             = proof.expires_at();
   byte_vector expected_hash;
   std::error_code error_code;
-  hash_webtty_client_proof_transcript(expected_hash, transcript, error_code);
+  hash_webtty_client_proof_transcript(expected_hash, transcript, error_code, suite);
   if (error_code) {
     return error_code;
   }
@@ -2411,7 +2441,17 @@ void server::impl::session::on_read_incoming_message(const rstream::webtty::prot
     error_code = error::code::unexpected_message;
   }
   else {
-    if (message_type == payload_type::kOpen) {
+    if (message_type == payload_type::kClientHello) {
+      error_code = accept_offer(m_settings, m_offer, message.client_hello(), m_selection);
+      if (!error_code) {
+        do_send_server_hello();
+        do_read_messages = true;
+      }
+    }
+    else if (message_type == payload_type::kOpen && ((m_offer.suites_size() && !m_selection.has_client()) || (m_settings.m_keyring && !m_settings.m_keyring->active()))) {
+      error_code = error::code::protocol_error;
+    }
+    else if (message_type == payload_type::kOpen) {
       protocol::config protocol_config;
       detail::convert(protocol_config, message.open().config());
       error_code = verify_client_proof(message.open());
@@ -2717,7 +2757,7 @@ bool server::impl::session::is_message_expected(state state, const rstream::webt
 {
   using payload_type                                                                               = rstream::webtty::protobuf::Message::PayloadCase;
   static const std::map<server::impl::session::state, std::set<payload_type>> compatibility_matrix = {
-      {state::connecting, {payload_type::kOpen}},
+      {state::connecting, {payload_type::kOpen, payload_type::kClientHello}},
       {state::connected, {payload_type::kData, payload_type::kParameter, payload_type::kError, payload_type::kHeartbeat, payload_type::kTerminate}},
       {state::disconnecting, {payload_type::kData, payload_type::kParameter, payload_type::kError, payload_type::kHeartbeat, payload_type::kTerminate}},
   };

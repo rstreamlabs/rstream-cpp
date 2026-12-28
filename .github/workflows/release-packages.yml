@@ -227,11 +227,19 @@ jobs:
             exit 1
           fi
       - name: Build and export packages
+        env:
+          RSTREAM_INSTALL_RUST_TARGET: "1"
         shell: bash
         run: |
           set -euo pipefail
           unset LD_LIBRARY_PATH
           ./build-conan-cross.sh
+      - name: Verify WebTTY worker stacks in the Linux archive
+        if: ${{ matrix.target.os == 'linux' }}
+        shell: bash
+        run: |
+          python3 .github/scripts/check-webtty-stack.py \
+            "out/release/${VERSION}/linux/${LINUX_ARCHS}/musl/static/packages/${EXPORT_PACKAGE_NAME}.tar.gz"
       - name: Pack immutable candidate
         shell: bash
         run: |
@@ -357,6 +365,8 @@ jobs:
             exit 1
           fi
       - name: Build and export packages
+        env:
+          RSTREAM_INSTALL_RUST_TARGET: "1"
         run: ./build-conan-cross.sh
       - name: Pack immutable candidate
         shell: bash

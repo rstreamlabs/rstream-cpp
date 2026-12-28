@@ -65,7 +65,7 @@ static rstream::webtty::endpoint_identity test_endpoint_identity()
 {
   rstream::webtty::endpoint_identity identity;
   std::error_code error_code;
-  rstream::webtty::generate_endpoint_identity(identity, error_code);
+  rstream::webtty::generate_endpoint_identity(identity, rstream::webtty::key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, error_code);
   assert(!error_code);
   return identity;
 }
@@ -342,6 +342,14 @@ static void check_endpoint_identity_json()
   assert(parsed.m_signing.m_key_id == identity.m_signing.m_key_id);
   assert(parsed.m_signing.m_public_key == identity.m_signing.m_public_key);
   assert(parsed.m_signing.m_private_key == identity.m_signing.m_private_key);
+  std::error_code ec;
+  rstream::webtty::generate_endpoint_identity(identity, rstream::webtty::key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, rstream::webtty::signature_suite::ecdsa_p384_sha384, ec);
+  assert(!ec);
+  auto p384 = cli::identity_to_json(identity);
+  assert(p384["crypto_suite"] == "webtty-endpoint-xwing-ecdsa-p384-sha384-v1");
+  assert(cli::load_identity_json(p384.dump(), cli::identity_env).m_signing.m_public_key == identity.m_signing.m_public_key);
+  p384["crypto_suite"] = cli::xwing_endpoint_crypto_suite;
+  assert(throws_runtime_error([&]() { cli::load_identity_json(p384.dump(), cli::identity_env); }));
   assert(throws_runtime_error([]() { cli::load_identity_json("{", cli::identity_env); }));
 }
 
@@ -623,8 +631,131 @@ static void check_workspace_approved_client_credential(const std::string& fixtur
   assert(throws_runtime_error([&]() { verify(credential); }));
 }
 
+static void check_identity_and_recipient_grants(rstream::webtty::key_envelope_suite suite, std::size_t public_size, std::size_t encapsulated_size)
+{
+  using namespace rstream::webtty;
+  std::error_code ec;
+  endpoint_identity server;
+  generate_endpoint_identity(server, suite, ec);
+  assert(!ec);
+  assert(server.m_encryption.m_private_key.size() == 32 && server.m_encryption.m_public_key.size() == public_size);
+  auto doc      = cli::identity_to_json(server);
+  auto restored = cli::identity_from_json(doc);
+  assert(restored.m_encryption.m_private_key == server.m_encryption.m_private_key);
+  auto expected = cli::parse_known_server_endpoint_identity(cli::endpoint_identity_string(public_endpoint_identity(restored)));
+  assert(expected.m_key_envelope_suite == suite);
+  doc["crypto_suite"] = cli::endpoint_identity_crypto_suite;
+  assert(throws_runtime_error([&]() { cli::identity_from_json(doc); }));
+  e2e_identity operator_key;
+  generate_e2e_identity(operator_key, suite, ec);
+  assert(!ec);
+  e2e_payload_crypto_config cfg;
+  cfg.m_key_envelope_suite = suite;
+  cfg.m_payload_suite      = payload_suite_for(suite);
+  cfg.m_recipients         = {{expected.m_encryption_key_id, expected.m_encryption_public_key}, {operator_key.m_key_id, operator_key.m_public_key}};
+  auto sender              = make_e2e_client_payload_crypto(cfg, ec);
+  assert(sender && !ec);
+  session_key_grant grant;
+  sender->get_session_key_grant(grant, ec);
+  assert(!ec && grant.m_key_envelopes.size() == 2);
+  assert(grant.m_key_envelopes.front().m_encapsulated_key.size() == encapsulated_size);
+  encrypted_payload ciphertext;
+  sender->encrypt(payload_stream::std_in, byte_vector{1, 2, 3}, ciphertext, ec);
+  assert(!ec);
+  for (const auto& key : {server.m_encryption, operator_key}) {
+    auto receiver = make_e2e_server_payload_crypto(grant, key, ec);
+    assert(receiver && !ec);
+    byte_vector data;
+    receiver->decrypt(payload_stream::std_in, ciphertext, data, ec);
+    assert(!ec && data == byte_vector({1, 2, 3}));
+    auto altered = ciphertext;
+    altered.m_payload_crypto.m_nonce.push_back(1);
+    receiver->decrypt(payload_stream::std_in, altered, data, ec);
+    assert(ec);
+    altered = ciphertext;
+    altered.m_ciphertext.front() ^= 1;
+    receiver->decrypt(payload_stream::std_in, altered, data, ec);
+    assert(ec);
+    altered.m_ciphertext.resize(4);
+    receiver->decrypt(payload_stream::std_in, altered, data, ec);
+    assert(ec);
+  }
+  auto damaged            = grant;
+  damaged.m_payload_suite = cfg.m_payload_suite == payload_cipher_suite::aes_256_gcm ? payload_cipher_suite::aes_256_gcm_random_nonce : payload_cipher_suite::aes_256_gcm;
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.front().m_wrapped_key.front() ^= 1;
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.back().m_encapsulated_key.pop_back();
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.push_back(grant.m_key_envelopes.front());
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.push_back(grant.m_key_envelopes.back());
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.back().m_recipient_key_id.pop_back();
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  damaged = grant;
+  damaged.m_key_envelopes.back().m_recipient_key_id.push_back(0);
+  assert(!make_e2e_server_payload_crypto(damaged, server.m_encryption, ec) && ec);
+  cfg.m_recipients.back() = cfg.m_recipients.front();
+  assert(!make_e2e_client_payload_crypto(cfg, ec) && ec);
+  cfg.m_recipients.pop_back();
+  cfg.m_recipients.front().m_key_id.front() ^= 1;
+  assert(!make_e2e_client_payload_crypto(cfg, ec) && ec);
+  cfg.m_recipients.front().m_key_id.front() ^= 1;
+  cfg.m_key_envelope_suite = key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm;
+  assert(!make_e2e_client_payload_crypto(cfg, ec) && ec);
+}
+
+static void check_xwing_javascript_grant()
+{
+  using namespace rstream::webtty;
+  std::ifstream file(std::filesystem::path(__FILE__).parent_path() / "fixtures" / "xwing-js.json");
+  const auto fixture = nlohmann::json::parse(file);
+  const auto decode  = [&](const char* name) {
+    auto text = fixture.at(name).get<std::string>();
+    std::replace(text.begin(), text.end(), '+', '-');
+    std::replace(text.begin(), text.end(), '/', '_');
+    while (!text.empty() && text.back() == '=') {
+      text.pop_back();
+    }
+    return cli::base64url_decode(text, 0, name);
+  };
+  std::error_code ec;
+  e2e_identity identity;
+  constexpr auto suite = key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm;
+  e2e_identity_from_private_key(identity, byte_vector(32, 0), suite, ec);
+  assert(!ec);
+  const std::string context = "webtty/test";
+  session_key_grant grant;
+  grant.m_payload_suite      = payload_cipher_suite::aes_256_gcm;
+  grant.m_key_envelope_suite = suite;
+  grant.m_payload_key_id     = decode("id");
+  grant.m_key_context.assign(context.begin(), context.end());
+  grant.m_key_envelopes.push_back({identity.m_key_id, decode("enc"), decode("wrapped")});
+  auto receiver = make_e2e_server_payload_crypto(grant, identity, ec);
+  assert(receiver && !ec);
+  encrypted_payload encrypted;
+  encrypted.m_plaintext_length                = 5;
+  encrypted.m_ciphertext                      = decode("ciphertext");
+  encrypted.m_payload_crypto.m_payload_suite  = grant.m_payload_suite;
+  encrypted.m_payload_crypto.m_payload_key_id = grant.m_payload_key_id;
+  encrypted.m_payload_crypto.m_aad_context    = grant.m_key_context;
+  encrypted.m_payload_crypto.m_nonce          = decode("nonce");
+  byte_vector plain;
+  receiver->decrypt(payload_stream::std_in, encrypted, plain, ec);
+  assert(!ec && std::string(plain.begin(), plain.end()) == "xwing");
+}
+
 int main()
 {
+  check_identity_and_recipient_grants(rstream::webtty::key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, 1216, 1120);
+  check_identity_and_recipient_grants(rstream::webtty::key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce, 65, 65);
+  check_xwing_javascript_grant();
   check_argv_has();
   check_known_server_key_validation();
   check_auth_token_resolution();
@@ -639,5 +770,6 @@ int main()
   check_enrollment_validation();
   check_workspace_approved_client_credential("workspace-approved-client.json");
   check_workspace_approved_client_credential("workspace-service-client.json");
+  check_workspace_approved_client_credential("workspace-hybrid-browser.json");
   return 0;
 }

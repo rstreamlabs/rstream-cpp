@@ -101,8 +101,15 @@ target_link_libraries(
   ${PROJECT_NAME}::core
   ${PROJECT_NAME}::io
   PRIVATE
+  rstream-webtty-crypto
   ${SSL_LIBRARIES}
   protobuf::libprotobuf)
+
+# musl reads the default worker stack size from the executable's PT_GNU_STACK.
+# The WebTTY proof and key exchange run on Asio workers as well as the main thread.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(${LIBRARY_NAME} INTERFACE "LINKER:-z,stack-size=1048576")
+endif()
 
 # install the library
 

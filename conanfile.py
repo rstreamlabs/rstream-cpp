@@ -86,6 +86,7 @@ class ConanPackage(ConanFile):
         "!*.profraw",
         "!**/*.pyc",
         "!build*",
+        "!bin/webtty/crypto/target",
         "!CMakeUserPresets.json",
         "!conan/compose.yaml",
         "!conan/config",

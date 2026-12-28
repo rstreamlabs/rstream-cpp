@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -33,6 +34,9 @@
 #include <rstream/core/system.hpp>
 #include <rstream/webtty/webtty.hpp>
 
+#include "webtty_encoding.hpp"
+#include "webtty_keyring.hpp"
+
 namespace docopt {
 struct value;
 }
@@ -50,6 +54,9 @@ constexpr const char* known_servers_file_env         = "RSTREAM_WEBTTY_KNOWN_SER
 constexpr const char* client_credential_file_env     = "RSTREAM_WEBTTY_CLIENT_CREDENTIAL_FILE";
 constexpr const char* webtty_config_env              = "RSTREAM_WEBTTY_CONFIG";
 constexpr const char* auth_token_env                 = "RSTREAM_WEBTTY_AUTH_TOKEN";
+constexpr const char* xwing_key_file_crypto_suite    = "webtty-e2e-xwing-hpke-aes-256-gcm-v1";
+constexpr const char* xwing_endpoint_crypto_suite    = "webtty-endpoint-xwing-ecdsa-p256-v1";
+constexpr const char* mixed_key_file_crypto_suite    = "webtty-e2e-mixed-v1";
 constexpr const char* key_file_crypto_suite          = "webtty-e2e-x25519-hpke-aes-256-gcm-v1";
 constexpr const char* endpoint_identity_crypto_suite = "webtty-endpoint-x25519-ecdsa-p256-v1";
 constexpr const int key_file_version                 = 1;
@@ -90,6 +97,12 @@ struct server_runtime_config {
   std::optional<std::string> m_identity;
   std::optional<std::string> m_identity_file;
   std::optional<std::string> m_authorized_clients_file;
+  std::optional<std::string> m_keyring;
+  std::optional<std::string> m_session_authority;
+  std::optional<std::string> m_authorized_client_keyring;
+  std::optional<std::string> m_key_exchange;
+  std::optional<std::string> m_authentication;
+  std::optional<std::string> m_crypto_suites;
   std::map<std::string, std::string> m_labels;
 };
 
@@ -99,24 +112,6 @@ struct known_server_entry {
   std::optional<endpoint_identity_public> m_endpoint_identity;
   std::string m_client_identity;
 };
-
-inline std::string trim_copy(const std::string& value)
-{
-  auto begin = value.begin();
-  auto end   = value.end();
-  while (begin != end && std::isspace(static_cast<unsigned char>(*begin))) {
-    ++begin;
-  }
-  while (begin != end) {
-    auto last = end;
-    --last;
-    if (!std::isspace(static_cast<unsigned char>(*last))) {
-      break;
-    }
-    end = last;
-  }
-  return std::string(begin, end);
-}
 
 inline std::string getenv_trimmed(const char* name)
 {
@@ -322,137 +317,6 @@ inline std::string utc_now_rfc3339()
   return utc_rfc3339(std::chrono::system_clock::now());
 }
 
-inline std::string base64url_encode(const byte_vector& bytes)
-{
-  static const char* alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-  std::string out;
-  out.reserve(((bytes.size() + 2) / 3) * 4);
-  std::size_t i = 0;
-  while (i + 3 <= bytes.size()) {
-    auto v = (static_cast<unsigned int>(bytes[i]) << 16) | (static_cast<unsigned int>(bytes[i + 1]) << 8) | static_cast<unsigned int>(bytes[i + 2]);
-    out.push_back(alphabet[(v >> 18) & 0x3f]);
-    out.push_back(alphabet[(v >> 12) & 0x3f]);
-    out.push_back(alphabet[(v >> 6) & 0x3f]);
-    out.push_back(alphabet[v & 0x3f]);
-    i += 3;
-  }
-  auto remaining = bytes.size() - i;
-  if (remaining == 1) {
-    auto v = static_cast<unsigned int>(bytes[i]) << 16;
-    out.push_back(alphabet[(v >> 18) & 0x3f]);
-    out.push_back(alphabet[(v >> 12) & 0x3f]);
-  }
-  else if (remaining == 2) {
-    auto v = (static_cast<unsigned int>(bytes[i]) << 16) | (static_cast<unsigned int>(bytes[i + 1]) << 8);
-    out.push_back(alphabet[(v >> 18) & 0x3f]);
-    out.push_back(alphabet[(v >> 12) & 0x3f]);
-    out.push_back(alphabet[(v >> 6) & 0x3f]);
-  }
-  return out;
-}
-
-inline int base64url_value(char c)
-{
-  if (c >= 'A' && c <= 'Z') {
-    return c - 'A';
-  }
-  if (c >= 'a' && c <= 'z') {
-    return c - 'a' + 26;
-  }
-  if (c >= '0' && c <= '9') {
-    return c - '0' + 52;
-  }
-  if (c == '-') {
-    return 62;
-  }
-  if (c == '_') {
-    return 63;
-  }
-  return -1;
-}
-
-inline byte_vector base64url_decode(const std::string& raw, std::size_t expected_size, const std::string& field)
-{
-  auto value = trim_copy(raw);
-  if (value.empty()) {
-    throw std::runtime_error(field + " is empty");
-  }
-  if (value.find('=') != std::string::npos || value.size() % 4 == 1) {
-    throw std::runtime_error("invalid " + field);
-  }
-  byte_vector out;
-  std::size_t i = 0;
-  while (i + 4 <= value.size()) {
-    int a = base64url_value(value[i]);
-    int b = base64url_value(value[i + 1]);
-    int c = base64url_value(value[i + 2]);
-    int d = base64url_value(value[i + 3]);
-    if (a < 0 || b < 0 || c < 0 || d < 0) {
-      throw std::runtime_error("invalid " + field);
-    }
-    auto v = (static_cast<unsigned int>(a) << 18) | (static_cast<unsigned int>(b) << 12) | (static_cast<unsigned int>(c) << 6) | static_cast<unsigned int>(d);
-    out.push_back(static_cast<unsigned char>((v >> 16) & 0xff));
-    out.push_back(static_cast<unsigned char>((v >> 8) & 0xff));
-    out.push_back(static_cast<unsigned char>(v & 0xff));
-    i += 4;
-  }
-  auto remaining = value.size() - i;
-  if (remaining == 2) {
-    int a = base64url_value(value[i]);
-    int b = base64url_value(value[i + 1]);
-    if (a < 0 || b < 0) {
-      throw std::runtime_error("invalid " + field);
-    }
-    auto v = (static_cast<unsigned int>(a) << 18) | (static_cast<unsigned int>(b) << 12);
-    out.push_back(static_cast<unsigned char>((v >> 16) & 0xff));
-  }
-  else if (remaining == 3) {
-    int a = base64url_value(value[i]);
-    int b = base64url_value(value[i + 1]);
-    int c = base64url_value(value[i + 2]);
-    if (a < 0 || b < 0 || c < 0) {
-      throw std::runtime_error("invalid " + field);
-    }
-    auto v = (static_cast<unsigned int>(a) << 18) | (static_cast<unsigned int>(b) << 12) | (static_cast<unsigned int>(c) << 6);
-    out.push_back(static_cast<unsigned char>((v >> 16) & 0xff));
-    out.push_back(static_cast<unsigned char>((v >> 8) & 0xff));
-  }
-  if (expected_size > 0 && out.size() != expected_size) {
-    throw std::runtime_error(field + " must decode to " + std::to_string(expected_size) + " bytes");
-  }
-  if (base64url_encode(out) != value) {
-    throw std::runtime_error(field + " must be canonical base64url without padding");
-  }
-  return out;
-}
-
-inline std::string server_public_key_fingerprint(const byte_vector& public_key)
-{
-  unsigned char digest[SHA256_DIGEST_LENGTH] = {};
-  SHA256(public_key.data(), public_key.size(), digest);
-  return "sha256:" + base64url_encode(byte_vector(digest, digest + SHA256_DIGEST_LENGTH));
-}
-
-inline void append_uint32_be(byte_vector& dst, std::uint32_t value)
-{
-  dst.push_back(static_cast<unsigned char>((value >> 24) & 0xff));
-  dst.push_back(static_cast<unsigned char>((value >> 16) & 0xff));
-  dst.push_back(static_cast<unsigned char>((value >> 8) & 0xff));
-  dst.push_back(static_cast<unsigned char>(value & 0xff));
-}
-
-inline void append_length_prefixed(byte_vector& dst, const byte_vector& value)
-{
-  append_uint32_be(dst, static_cast<std::uint32_t>(value.size()));
-  dst.insert(dst.end(), value.begin(), value.end());
-}
-
-inline void append_length_prefixed(byte_vector& dst, const std::string& value)
-{
-  append_uint32_be(dst, static_cast<std::uint32_t>(value.size()));
-  dst.insert(dst.end(), value.begin(), value.end());
-}
-
 inline byte_vector webtty_server_admission_labels_hash(const std::map<std::string, std::string>& labels)
 {
   byte_vector canonical;
@@ -497,28 +361,27 @@ inline byte_vector webtty_server_admission_transcript(const nlohmann::json& proo
 
 inline byte_vector sign_webtty_server_admission_digest(const endpoint_identity& identity, const byte_vector& digest)
 {
-  if (digest.size() != SHA256_DIGEST_LENGTH) {
-    throw std::runtime_error("WebTTY server admission digest is invalid");
-  }
-  const unsigned char* raw = identity.m_signing.m_private_key.data();
-  std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(d2i_AutoPrivateKey(nullptr, &raw, static_cast<long>(identity.m_signing.m_private_key.size())), EVP_PKEY_free);
-  if (!key || EVP_PKEY_id(key.get()) != EVP_PKEY_EC) {
-    throw std::runtime_error("WebTTY server admission signing key is invalid");
-  }
-  std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)> ctx(EVP_PKEY_CTX_new(key.get(), nullptr), EVP_PKEY_CTX_free);
-  if (!ctx || EVP_PKEY_sign_init(ctx.get()) <= 0 || EVP_PKEY_CTX_set_signature_md(ctx.get(), EVP_sha256()) <= 0) {
+  std::error_code ec;
+  byte_vector signature;
+  sign_webtty_digest(signature, identity.m_signing, digest, ec);
+  if (ec) {
     throw std::runtime_error("WebTTY server admission signing failed");
   }
-  std::size_t size = 0;
-  if (EVP_PKEY_sign(ctx.get(), nullptr, &size, digest.data(), digest.size()) <= 0 || size == 0) {
-    throw std::runtime_error("WebTTY server admission signing failed");
-  }
-  byte_vector signature(size);
-  if (EVP_PKEY_sign(ctx.get(), signature.data(), &size, digest.data(), digest.size()) <= 0) {
-    throw std::runtime_error("WebTTY server admission signing failed");
-  }
-  signature.resize(size);
   return signature;
+}
+
+inline const char* admission_suite(signature_suite suite)
+{
+  switch (suite) {
+    case signature_suite::mldsa65_ecdsa_p384_sha512:
+      return "webtty-server-admission-mldsa65-ecdsa-p384-sha512-v1";
+    case signature_suite::ecdsa_p384_sha384:
+      return "webtty-server-admission-ecdsa-p384-sha384-v1";
+    case signature_suite::ecdsa_p256_sha256:
+      return "webtty-server-admission-ecdsa-p256-sha256-v1";
+    default:
+      throw std::runtime_error("unsupported WebTTY admission suite");
+  }
 }
 
 inline std::string create_server_admission_label(const server_enrollment& enrollment, const endpoint_identity& identity, const std::map<std::string, std::string>& labels)
@@ -532,7 +395,7 @@ inline std::string create_server_admission_label(const server_enrollment& enroll
   }
   nlohmann::json proof = {
       {"version", 1},
-      {"suite", "webtty-server-admission-ecdsa-p256-sha256-v1"},
+      {"suite", admission_suite(signing_suite_for(identity.m_signing.m_public_key))},
       {"workspace_id", enrollment.m_workspace_id},
       {"project_id", enrollment.m_project_id},
       {"server_id", enrollment.m_server_id},
@@ -544,12 +407,64 @@ inline std::string create_server_admission_label(const server_enrollment& enroll
       {"expires_at", expires},
       {"nonce", base64url_encode(nonce)},
   };
-  auto transcript                            = webtty_server_admission_transcript(proof);
-  unsigned char digest[SHA256_DIGEST_LENGTH] = {};
-  SHA256(transcript.data(), transcript.size(), digest);
-  proof["signature"] = base64url_encode(sign_webtty_server_admission_digest(identity, byte_vector(digest, digest + SHA256_DIGEST_LENGTH)));
+  const auto transcript = webtty_server_admission_transcript(proof);
+  byte_vector digest;
+  if (signing_suite_for(identity.m_signing.m_public_key) == signature_suite::ecdsa_p384_sha384) {
+    digest.resize(SHA384_DIGEST_LENGTH);
+    SHA384(transcript.data(), transcript.size(), digest.data());
+  }
+  else {
+    digest.resize(SHA256_DIGEST_LENGTH);
+    SHA256(transcript.data(), transcript.size(), digest.data());
+  }
+  proof["signature"] = base64url_encode(sign_webtty_server_admission_digest(identity, digest));
   auto serialized    = proof.dump();
   return base64url_encode(byte_vector(serialized.begin(), serialized.end()));
+}
+
+struct envelope_format {
+  key_envelope_suite suite;
+  std::size_t public_size;
+  const char* algorithm;
+  const char* endpoint;
+  const char* trust;
+};
+
+constexpr envelope_format envelope_formats[] = {
+    {key_envelope_suite::hpke_xwing_hkdf_sha256_aes_256_gcm, 1216, "webtty-xwing-hpke-v1", xwing_endpoint_crypto_suite, xwing_key_file_crypto_suite},
+    {key_envelope_suite::hpke_x25519_hkdf_sha256_aes_256_gcm, 32, "webtty-x25519-hpke-v1", endpoint_identity_crypto_suite, key_file_crypto_suite},
+    {key_envelope_suite::p256_hkdf_sha256_aes_256_gcm_random_nonce, 65, "webtty-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1", "webtty-endpoint-p256-hkdf-sha256-aes-256-gcm-random-nonce-ecdsa-p256-v1", "webtty-e2e-p256-hkdf-sha256-aes-256-gcm-random-nonce-v1"}};
+
+template <typename Predicate>
+inline const envelope_format& find_envelope_format(Predicate matches)
+{
+  for (const auto& format : envelope_formats) {
+    if (matches(format)) {
+      return format;
+    }
+  }
+  throw std::runtime_error("unsupported WebTTY encryption key format");
+}
+
+inline key_envelope_suite suite_for_public_key(const byte_vector& key)
+{
+  return find_envelope_format([&](const auto& item) { return item.public_size == key.size(); }).suite;
+}
+
+inline std::string endpoint_format(const envelope_format& format, signature_suite suite)
+{
+  const std::string canonical = format.endpoint;
+  if (suite == signature_suite::ecdsa_p256_sha256) {
+    return canonical;
+  }
+  const auto prefix = canonical.substr(0, canonical.size() - std::string("-ecdsa-p256-v1").size());
+  if (suite == signature_suite::ecdsa_p384_sha384) {
+    return prefix + "-ecdsa-p384-sha384-v1";
+  }
+  if (suite != signature_suite::mldsa65_ecdsa_p384_sha512) {
+    throw std::runtime_error("unsupported WebTTY signing suite");
+  }
+  return prefix + "-mldsa65-ecdsa-p384-sha512-v1";
 }
 
 inline endpoint_identity identity_from_json(const nlohmann::json& json)
@@ -557,24 +472,28 @@ inline endpoint_identity identity_from_json(const nlohmann::json& json)
   if (!json.is_object()) {
     throw std::runtime_error("WebTTY identity JSON must be an object");
   }
-  if (json.value("version", 0) != key_file_version) {
+  if (json.at("version") == 2) {
+    return identity_keyring::parse(json, true).endpoint(static_cast<std::uint64_t>(std::time(nullptr)));
+  }
+  if (!json.at("version").is_number_integer() || json.at("version") != key_file_version) {
     throw std::runtime_error("unsupported WebTTY identity version");
   }
-  if (json.value("crypto_suite", std::string()) != endpoint_identity_crypto_suite) {
-    throw std::runtime_error("unsupported WebTTY identity crypto suite");
-  }
+  const auto suite   = json.value("crypto_suite", std::string());
+  const auto signing_public = base64url_decode(json.at("signing_public_key").get<std::string>(), 0, "WebTTY endpoint signing public key");
+  const auto& format        = find_envelope_format([&](const auto& item) { return endpoint_format(item, signing_suite_for(signing_public)) == suite; });
   endpoint_identity identity;
+  identity.m_encryption.m_key_envelope_suite = format.suite;
   identity.m_encryption.m_key_id      = base64url_decode(json.at("encryption_key_id").get<std::string>(), 16, "WebTTY endpoint encryption key id");
-  identity.m_encryption.m_public_key  = base64url_decode(json.at("encryption_public_key").get<std::string>(), 32, "WebTTY endpoint encryption public key");
+  identity.m_encryption.m_public_key         = base64url_decode(json.at("encryption_public_key").get<std::string>(), format.public_size, "WebTTY endpoint encryption public key");
   identity.m_encryption.m_private_key = base64url_decode(json.at("encryption_private_key").get<std::string>(), 32, "WebTTY endpoint encryption private key");
   e2e_identity normalized;
   std::error_code error_code;
-  e2e_identity_from_private_key(normalized, identity.m_encryption.m_private_key, error_code);
+  e2e_identity_from_private_key(normalized, identity.m_encryption.m_private_key, identity.m_encryption.m_key_envelope_suite, error_code);
   if (error_code || normalized.m_public_key != identity.m_encryption.m_public_key || normalized.m_key_id != identity.m_encryption.m_key_id) {
     throw std::runtime_error("WebTTY endpoint encryption public key does not match private key");
   }
   identity.m_signing.m_key_id      = base64url_decode(json.at("signing_key_id").get<std::string>(), 32, "WebTTY endpoint signing key id");
-  identity.m_signing.m_public_key  = base64url_decode(json.at("signing_public_key").get<std::string>(), 0, "WebTTY endpoint signing public key");
+  identity.m_signing.m_public_key  = signing_public;
   identity.m_signing.m_private_key = base64url_decode(json.at("signing_private_key").get<std::string>(), 0, "WebTTY endpoint signing private key");
   signing_identity normalized_signing;
   signing_identity_from_private_key(normalized_signing, identity.m_signing.m_private_key, error_code);
@@ -588,7 +507,7 @@ inline nlohmann::json identity_to_json(const endpoint_identity& identity)
 {
   return {
       {"version", key_file_version},
-      {"crypto_suite", endpoint_identity_crypto_suite},
+      {"crypto_suite", endpoint_format(find_envelope_format([&](const auto& item) { return item.suite == identity.m_encryption.m_key_envelope_suite; }), signing_suite_for(identity.m_signing.m_public_key))},
       {"encryption_key_id", base64url_encode(identity.m_encryption.m_key_id)},
       {"encryption_public_key", base64url_encode(identity.m_encryption.m_public_key)},
       {"encryption_private_key", base64url_encode(identity.m_encryption.m_private_key)},
@@ -602,23 +521,92 @@ inline nlohmann::json identity_to_json(const endpoint_identity& identity)
 inline endpoint_identity load_identity_json(const std::string& raw, const std::string& description)
 {
   try {
-    return identity_from_json(nlohmann::json::parse(raw));
+    return identity_from_json(parse_identity_document(raw));
   }
-  catch (const nlohmann::json::exception& e) {
-    throw std::runtime_error("failed to parse " + description + ": " + std::string(e.what()));
+  catch (const nlohmann::json::exception&) {
+    throw std::runtime_error("failed to parse " + description);
   }
 }
 
-inline endpoint_identity load_identity_file(const std::string& raw_path)
+inline std::string read_identity_file(const std::string& raw_path)
 {
   auto path = expand_path(raw_path);
   std::ifstream file(path);
   if (!file.is_open()) {
     throw std::runtime_error("failed to read WebTTY identity file: " + path);
   }
-  nlohmann::json json;
-  file >> json;
-  return identity_from_json(json);
+  std::string raw;
+  char buffer[8192];
+  while (file.read(buffer, sizeof(buffer)) || file.gcount() > 0) {
+    raw.append(buffer, static_cast<std::size_t>(file.gcount()));
+    if (raw.size() > max_identity_size) {
+      throw std::runtime_error("WebTTY identity file exceeds the size limit");
+    }
+  }
+  if (!file.eof() || file.bad()) {
+    throw std::runtime_error("failed to read WebTTY identity file");
+  }
+  return raw;
+}
+
+inline endpoint_identity load_identity_file(const std::string& raw_path)
+{
+  return load_identity_json(read_identity_file(raw_path), "WebTTY identity file");
+}
+
+inline nlohmann::json read_keyring_document(const std::string& raw_path, [[maybe_unused]] bool secrets)
+{
+  const auto path   = expand_path(raw_path);
+  const auto status = std::filesystem::symlink_status(path);
+  if (!std::filesystem::is_regular_file(status)) {
+    throw std::runtime_error("expected a regular WebTTY keyring file");
+  }
+#ifndef _WIN32
+  const auto shared = std::filesystem::perms::group_all | std::filesystem::perms::others_all;
+  if (secrets && (status.permissions() & shared) != std::filesystem::perms::none) {
+    throw std::runtime_error("WebTTY private keyring must be accessible only to its owner");
+  }
+#endif
+  try {
+    return parse_identity_document(read_identity_file(path));
+  }
+  catch (const nlohmann::json::exception&) {
+    throw std::runtime_error("failed to parse WebTTY keyring");
+  }
+}
+
+inline identity_keyring load_keyring(const std::string& raw_path, bool secrets)
+{
+  return identity_keyring::parse(read_keyring_document(raw_path, secrets), secrets);
+}
+
+inline std::optional<crypto_policy> runtime_crypto_policy(const std::string& exchange, const std::string& authentication, const std::string& suites)
+{
+  if (exchange.empty() && authentication.empty() && suites.empty()) {
+    return std::nullopt;
+  }
+  crypto_policy policy;
+  policy.m_key_exchange   = parse_post_quantum_policy(exchange);
+  policy.m_authentication = parse_post_quantum_policy(authentication);
+  if (!suites.empty()) {
+    policy.m_suites.emplace();
+    std::istringstream input(suites);
+    std::string part;
+    while (std::getline(input, part, ',')) {
+      std::uint32_t id = 0;
+      const auto end   = part.data() + part.size();
+      auto result      = std::from_chars(part.data(), end, id);
+      if (result.ec != std::errc{} || result.ptr != end || std::to_string(id) != part) {
+        throw std::runtime_error("invalid WebTTY suite ID");
+      }
+      policy.m_suites->push_back(static_cast<crypto_suite_id>(id));
+    }
+    std::error_code ec;
+    if (suites.back() == ',' || !select_crypto_suite(*policy.m_suites, *policy.m_suites, {policy}, ec)) {
+      throw std::runtime_error("invalid or incompatible WebTTY crypto suites");
+    }
+  }
+  return policy;
 }
 
 inline void write_identity_file(const std::string& raw_path, const endpoint_identity& identity)
@@ -681,7 +669,8 @@ inline endpoint_identity_public parse_known_server_endpoint_identity(const std::
   }
   endpoint_identity_public identity;
   identity.m_encryption_key_id     = base64url_decode(parts[0], 16, "known WebTTY server encryption key id");
-  identity.m_encryption_public_key = base64url_decode(parts[1], 32, "known WebTTY server encryption public key");
+  identity.m_encryption_public_key = base64url_decode(parts[1], 0, "known WebTTY server encryption public key");
+  identity.m_key_envelope_suite    = suite_for_public_key(identity.m_encryption_public_key);
   identity.m_signing_key_id        = base64url_decode(parts[2], 32, "known WebTTY server signing key id");
   identity.m_signing_public_key    = base64url_decode(parts[3], 0, "known WebTTY server signing public key");
   byte_vector expected_encryption;
@@ -747,7 +736,7 @@ inline e2e_recipient parse_known_server_key(const std::string& raw)
   auto pos = value.find(':');
   e2e_recipient recipient;
   if (pos == std::string::npos) {
-    recipient.m_public_key = base64url_decode(value, 32, "known WebTTY server public key");
+    recipient.m_public_key = base64url_decode(value, 0, "known WebTTY server public key");
     std::error_code error_code;
     e2e_key_id(recipient.m_key_id, recipient.m_public_key, error_code);
     if (error_code) {
@@ -756,7 +745,7 @@ inline e2e_recipient parse_known_server_key(const std::string& raw)
     return recipient;
   }
   recipient.m_key_id     = base64url_decode(value.substr(0, pos), 16, "known WebTTY server key id");
-  recipient.m_public_key = base64url_decode(value.substr(pos + 1), 32, "known WebTTY server public key");
+  recipient.m_public_key = base64url_decode(value.substr(pos + 1), 0, "known WebTTY server public key");
   byte_vector expected;
   std::error_code error_code;
   e2e_key_id(expected, recipient.m_public_key, error_code);
@@ -803,13 +792,18 @@ inline std::vector<known_server_entry> load_known_server_entries_file(const std:
   if (json.value("version", 0) != key_file_version) {
     throw std::runtime_error("unsupported known WebTTY servers version");
   }
-  if (json.value("crypto_suite", std::string()) != key_file_crypto_suite) {
-    throw std::runtime_error("unsupported known WebTTY servers crypto suite");
+  const auto suite = json.value("crypto_suite", std::string());
+  if (suite != mixed_key_file_crypto_suite) {
+    find_envelope_format([&](const auto& item) { return item.trust == suite; });
   }
   std::vector<known_server_entry> entries;
   auto index = 0;
   for (const auto& entry : json.at("known_servers")) {
     entries.push_back(known_server_entry_from_json(entry, "known WebTTY server " + std::to_string(index)));
+    const auto actual = suite_for_public_key(entries.back().m_recipient.m_public_key);
+    if (suite != mixed_key_file_crypto_suite && find_envelope_format([&](const auto& item) { return item.trust == suite; }).suite != actual) {
+      throw std::runtime_error("known WebTTY server key does not match file crypto suite");
+    }
     ++index;
   }
   return entries;
@@ -847,8 +841,9 @@ inline std::map<std::string, byte_vector> load_authorized_clients_file(const std
   if (json.value("version", 0) != key_file_version) {
     throw std::runtime_error("unsupported authorized WebTTY clients version");
   }
-  if (json.value("crypto_suite", std::string()) != key_file_crypto_suite) {
-    throw std::runtime_error("unsupported authorized WebTTY clients crypto suite");
+  const auto suite = json.value("crypto_suite", std::string());
+  if (suite != mixed_key_file_crypto_suite) {
+    find_envelope_format([&](const auto& item) { return item.trust == suite; });
   }
   std::map<std::string, byte_vector> keys;
   for (const auto& entry : json.at("authorized_clients")) {
@@ -950,10 +945,7 @@ inline server_enrollment load_server_enrollment(const std::string& raw_path)
   if (enrollment.m_project_id.empty() || enrollment.m_identity_file.empty()) {
     throw std::runtime_error("WebTTY server enrollment is incomplete");
   }
-  if (enrollment.m_server_key_algorithm != "webtty-x25519-hpke-v1") {
-    throw std::runtime_error("unsupported WebTTY server key algorithm");
-  }
-  auto public_key = base64url_decode(enrollment.m_server_public_key, 32, "WebTTY server public key");
+  auto public_key = base64url_decode(enrollment.m_server_public_key, find_envelope_format([&](const auto& item) { return item.algorithm == enrollment.m_server_key_algorithm; }).public_size, "WebTTY server public key");
   if (server_public_key_fingerprint(public_key) != enrollment.m_server_fingerprint) {
     throw std::runtime_error("WebTTY server enrollment fingerprint does not match public key");
   }
@@ -986,7 +978,7 @@ inline bool enrollment_requires_e2e(const server_enrollment& enrollment)
 
 inline void validate_identity_matches_enrollment(const endpoint_identity& identity, const server_enrollment& enrollment)
 {
-  auto public_key = base64url_decode(enrollment.m_server_public_key, 32, "WebTTY server public key");
+  auto public_key = base64url_decode(enrollment.m_server_public_key, find_envelope_format([&](const auto& item) { return item.algorithm == enrollment.m_server_key_algorithm; }).public_size, "WebTTY server public key");
   if (identity.m_encryption.m_public_key != public_key || server_public_key_fingerprint(identity.m_encryption.m_public_key) != enrollment.m_server_fingerprint) {
     throw std::runtime_error("WebTTY server identity does not match registered server enrollment");
   }
@@ -1034,11 +1026,17 @@ inline server_runtime_config load_server_runtime_config(const std::string& raw_p
   }
   auto e2e = root["e2e"];
   if (e2e) {
-    ensure_known_fields(e2e, {"enabled", "identity", "identityFile", "authorizedClientsFile"}, "runtime config e2e");
+    ensure_known_fields(e2e, {"enabled", "identity", "identityFile", "authorizedClientsFile", "keyring", "authorizedClientKeyring", "sessionAuthority", "keyExchange", "authentication", "cryptoSuites"}, "runtime config e2e");
     config.m_e2e                     = yaml_bool(e2e, "enabled");
     config.m_identity                = yaml_string(e2e, "identity");
     config.m_identity_file           = yaml_string(e2e, "identityFile");
     config.m_authorized_clients_file = yaml_string(e2e, "authorizedClientsFile");
+    config.m_keyring                   = yaml_string(e2e, "keyring");
+    config.m_session_authority         = yaml_string(e2e, "sessionAuthority");
+    config.m_authorized_client_keyring = yaml_string(e2e, "authorizedClientKeyring");
+    config.m_key_exchange              = yaml_string(e2e, "keyExchange");
+    config.m_authentication            = yaml_string(e2e, "authentication");
+    config.m_crypto_suites             = yaml_string(e2e, "cryptoSuites");
   }
   if (config.m_web && !*config.m_web && (config.m_server_id || config.m_server_enrollment)) {
     throw std::runtime_error("serverId and serverEnrollment imply rstream mode");
