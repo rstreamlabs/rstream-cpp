@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.17.0](https://github.com/rstreamlabs/rstream-cpp/compare/1.16.1...1.17.0) (2026-12-29)
+
+
+### Features
+
+* **webtty:** negotiate hybrid key exchange and authenticate endpoint identities ([#85](https://github.com/rstreamlabs/rstream-cpp/issues/85)) ([a12d8ca](https://github.com/rstreamlabs/rstream-cpp/commit/a12d8ca3d3278a2f4cd892bddd1419d3a4ce3ce1))
+
+
+### Bug Fixes
+
+* **webtty:** report incompatible crypto suites during negotiation ([2fe577d](https://github.com/rstreamlabs/rstream-cpp/commit/2fe577d0e48a316356b39ebd0e8f44459a3b900f))
+* **webtty:** report incompatible crypto suites during negotiation ([#87](https://github.com/rstreamlabs/rstream-cpp/issues/87)) ([5e4cc90](https://github.com/rstreamlabs/rstream-cpp/commit/5e4cc90dcce0b24badd7c3ce0fc926e582a99203))
+
 ## [1.16.1](https://github.com/rstreamlabs/rstream-cpp/compare/1.16.0...1.16.1) (2026-12-13)
 
 
