@@ -181,6 +181,9 @@ bool to_protocol_error_code(rstream::webtty::protobuf::ProtocolErrorCode& dst, e
     case error::code::client_unauthorized:
       dst = rstream::webtty::protobuf::PROTOCOL_ERROR_CODE_CLIENT_UNAUTHORIZED;
       return true;
+    case error::code::unsupported_suite:
+      dst = rstream::webtty::protobuf::PROTOCOL_ERROR_CODE_UNSUPPORTED_SUITE;
+      return true;
     default:
       return false;
   }
@@ -291,6 +294,8 @@ std::string session_error_reason_code(const std::error_code& error_code)
         return "client_proof_invalid";
       case error::code::client_unauthorized:
         return "client_unauthorized";
+      case error::code::unsupported_suite:
+        return "unsupported_suite";
       case error::code::operation_timeout:
         return "operation_timeout";
       case error::code::e2e_session_key_grant_required:
