@@ -42,6 +42,7 @@ enum class code {
   unexpected_message,
   unknown_undefined_error,
   termination_unsupported,
+  unsupported_suite,
 };
 
 const category& rstream_webtty_error_category() noexcept;

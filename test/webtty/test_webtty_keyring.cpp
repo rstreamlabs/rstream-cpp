@@ -4,7 +4,10 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <thread>
+
+#include <rstream/webtty/error.hpp>
 
 #include "../../bin/webtty/bin/common/webtty_keyring.hpp"
 #include "../../bin/webtty/lib/rstream/webtty/negotiation.hpp"
@@ -89,6 +92,19 @@ void check_negotiation()
   client.mutable_offer()->set_challenge(std::string(32, 'a'));
   settings_server server{};
   protobuf::CryptoSelection selection;
+  auto other = client;
+  other.mutable_offer()->clear_suites();
+  other.mutable_offer()->add_suites(7);
+  assert(accept_offer(server, offer, other, selection) == error::code::unsupported_suite);
+  assert(!selection.has_client() && !selection.has_server() && selection.suite() == 0);
+
+  settings_server expired{};
+  expired.m_keyring = std::make_shared<endpoint_keyring>();
+  assert(accept_offer(expired, offer, other, selection) == error::code::protocol_error);
+  other.mutable_offer()->add_suites(7);
+  assert(accept_offer(server, offer, other, selection) == error::code::protocol_error);
+  assert(!selection.has_client() && !selection.has_server() && selection.suite() == 0);
+
   assert(!accept_offer(server, offer, client, selection));
   assert(selection.suite() == 4);
   assert(accept_offer(server, offer, client, selection));

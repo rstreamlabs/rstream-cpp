@@ -97,6 +97,9 @@ Use `--crypto-suites=4,7` to require X-Wing and exclude P-256 signatures.
 
 Both endpoints authenticate the offers and selection. An incompatible
 policy or invalid proof stops the connection before command execution.
+If WebTTY reports `no compatible WebTTY crypto suite`, compare the active
+keys and the allowed suites at both endpoints. A common suite must satisfy
+both the key exchange and authentication requirements.
 
 ## Client and server configuration
 

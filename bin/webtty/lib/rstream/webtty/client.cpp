@@ -123,6 +123,8 @@ std::error_code map_protocol_error(rstream::webtty::protobuf::ProtocolErrorCode 
       return error::code::client_proof_invalid;
     case rstream::webtty::protobuf::PROTOCOL_ERROR_CODE_CLIENT_UNAUTHORIZED:
       return error::code::client_unauthorized;
+    case rstream::webtty::protobuf::PROTOCOL_ERROR_CODE_UNSUPPORTED_SUITE:
+      return error::code::unsupported_suite;
     default:
       return error::code::protocol_error;
   }

@@ -1036,6 +1036,36 @@ static void check_plain_server_e2e_rejects_missing_session_key_grant()
   assert(rejected);
 }
 
+static void check_plain_server_reports_incompatible_suite()
+{
+  std::error_code ec;
+  rstream::webtty::endpoint_identity server_identity;
+  rstream::webtty::endpoint_identity client_identity;
+  rstream::webtty::generate_endpoint_identity(server_identity, ec);
+  assert(!ec);
+  rstream::webtty::generate_endpoint_identity(client_identity, ec);
+  assert(!ec);
+  plain_webtty_server server(rstream::webtty::execution_mode::spawn, rstream::webtty::make_e2e_server_payload_crypto_resolver(server_identity.m_encryption), boost::none, false, server_identity, client_identity);
+  server.start();
+
+  boost::asio::io_context io_context;
+  auto socket = connect_with_retry(io_context, server.port());
+  protobuf::Message message;
+  auto* hello = message.mutable_client_hello();
+  hello->set_protocol_version(protobuf::PROTOCOL_VERSION_WEBTTY_2);
+  auto* offer = hello->mutable_offer();
+  offer->add_versions(2);
+  offer->add_suites(static_cast<std::uint32_t>(rstream::webtty::crypto_suite_id::xwing_p384));
+  offer->set_authentication("disabled");
+  offer->set_key_exchange("required");
+  offer->set_challenge(std::string(32, 'a'));
+  write_message(socket, message);
+  const auto reply = read_message(socket);
+  assert(reply.has_protocol_error());
+  assert(reply.protocol_error().code() == protobuf::PROTOCOL_ERROR_CODE_UNSUPPORTED_SUITE);
+  assert(reply.protocol_error().msg() == "no compatible WebTTY crypto suite");
+}
+
 static void check_plain_server_e2e_rejects_missing_client_proof()
 {
   std::error_code error_code;
@@ -1540,6 +1570,7 @@ int main(int argc, char** argv)
   run_check("E2E stdin forwarding", check_plain_server_e2e_forwards_stdin_to_child_process);
   run_check("client credential verification", check_plain_server_e2e_accepts_client_credential_verifier);
   run_check("missing session key rejection", check_plain_server_e2e_rejects_missing_session_key_grant);
+  run_check("incompatible crypto suite", check_plain_server_reports_incompatible_suite);
   run_check("missing client proof rejection", check_plain_server_e2e_rejects_missing_client_proof);
   run_check("expired client proof rejection", check_plain_server_e2e_rejects_expired_client_proof);
   run_check("unauthorized client proof rejection", check_plain_server_e2e_rejects_unauthorized_client_proof);

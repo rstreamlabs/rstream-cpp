@@ -697,16 +697,14 @@ class fake_error_server {
     return m_acceptor.local_endpoint().port();
   }
 
-  void start()
+  void start(protobuf::Message error)
   {
-    m_thread = std::thread([this] {
+    m_thread = std::thread([this, error = std::move(error)] {
       try {
         tcp::socket socket(m_io_context);
         m_acceptor.accept(socket);
         auto open = read_message(socket);
         assert(open.payload_case() == protobuf::Message::PayloadCase::kOpen);
-        protobuf::Message error;
-        error.mutable_error()->set_msg("server refused");
         write_message(socket, error);
       }
       catch (...) {
@@ -1124,10 +1122,10 @@ static void check_plain_client_accepts_remote_exit_during_stdin_shutdown(bool ke
   assert(return_code == 0);
 }
 
-static void check_plain_client_reports_server_error_during_open()
+static void check_open_error(protobuf::Message reply, rstream::webtty::error::code expected)
 {
   fake_error_server server;
-  server.start();
+  server.start(std::move(reply));
 
   boost::asio::io_context io_context;
   auto config   = plain_client_config(server.port());
@@ -1142,8 +1140,23 @@ static void check_plain_client_reports_server_error_during_open()
   io_context.run();
   server.join();
 
-  assert(result == rstream::webtty::error::make_error_code(rstream::webtty::error::code::server_error));
+  assert(result == rstream::webtty::error::make_error_code(expected));
   assert(return_code == -1);
+}
+
+static void check_plain_client_reports_server_error_during_open()
+{
+  protobuf::Message failure;
+  failure.mutable_error()->set_msg("server refused");
+  check_open_error(failure, rstream::webtty::error::code::server_error);
+
+  protobuf::Message incompatible;
+  incompatible.mutable_protocol_error()->set_code(protobuf::PROTOCOL_ERROR_CODE_UNSUPPORTED_SUITE);
+  incompatible.mutable_protocol_error()->set_msg("remote detail");
+  check_open_error(incompatible, rstream::webtty::error::code::unsupported_suite);
+
+  incompatible.mutable_protocol_error()->set_code(protobuf::PROTOCOL_ERROR_CODE_UNSPECIFIED);
+  check_open_error(incompatible, rstream::webtty::error::code::protocol_error);
 }
 
 static void check_plain_client_rejects_invalid_payload_after_open()

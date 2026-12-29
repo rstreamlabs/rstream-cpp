@@ -47,6 +47,8 @@ std::string to_string(error::code code)
       return "operation aborted";
     case error::code::operation_timeout:
       return "operation timeout";
+    case error::code::unsupported_suite:
+      return "no compatible WebTTY crypto suite";
     case error::code::protocol_error:
       return "protocol error";
     case error::code::server_error:

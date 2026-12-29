@@ -136,8 +136,11 @@ std::error_code accept_offer(settings_server& settings, const protobuf::CryptoOf
   }
   std::error_code ec;
   const auto selected = select_crypto_suite(decode_offer(server, 0), decode_offer(hello.offer(), 32), {}, ec);
-  if (!selected || (settings.m_keyring && !settings.m_keyring->active())) {
+  if (settings.m_keyring && !settings.m_keyring->active()) {
     return error::code::protocol_error;
+  }
+  if (!selected) {
+    return ec == std::errc::protocol_not_supported ? error::code::unsupported_suite : error::code::protocol_error;
   }
   if (settings.m_keyring) {
     const auto& identity               = settings.m_keyring->m_identities.at(selected->m_id);
