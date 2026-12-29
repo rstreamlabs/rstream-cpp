@@ -1064,24 +1064,42 @@ static void check_websocket_client_sends_terminal_size_when_tty_allocated()
   assert(return_code == 22);
 }
 
-static void check_websocket_handshake_obeys_open_deadline()
+static void check_websocket_open_deadline(bool read_upgrade)
 {
   boost::asio::io_context io_context;
   tcp::acceptor acceptor(io_context, tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0));
   tcp::socket peer(io_context);
-  acceptor.async_accept(peer, [](const boost::system::error_code& error) { assert(!error); });
+  boost::beast::flat_buffer buffer;
+  http::request<http::string_body> request;
+  bool saw_upgrade = false;
+  // The open deadline starts before resolution. A short deadline can expire
+  // with the connection still in the listen queue or before TCP connects.
+  if (read_upgrade) {
+    acceptor.async_accept(peer, [&](const boost::system::error_code& error) {
+      assert(!error);
+      http::async_read(peer, buffer, request, [&](const boost::system::error_code& read_error, std::size_t) {
+        assert(!read_error);
+        assert(websocket::is_upgrade(request));
+        // Leave the upgrade unanswered until the client times out.
+        saw_upgrade = true;
+      });
+    });
+  }
   rstream::webtty::client::config config{};
   config.m_address                         = rstream::io::address("127.0.0.1:" + std::to_string(acceptor.local_endpoint().port()));
   config.m_protocol_config.m_protocol_type = rstream::webtty::protocol::type::websocket;
   rstream::webtty::settings_client settings{};
   settings.m_common.m_mtu                 = 1024 * 1024;
-  settings.m_common.m_timeouts_ms.m_open  = rstream::test::timeout_ms(100);
+  settings.m_common.m_timeouts_ms.m_open  = rstream::test::timeout_ms(read_upgrade ? 1000 : 100);
   settings.m_common.m_timeouts_ms.m_close = rstream::test::timeout_ms(100);
   settings.m_std_in_buffer_size           = 1024;
   rstream::webtty::client client(io_context.get_executor(), config, settings);
   unsigned completions = 0;
+  const auto earliest  = std::chrono::steady_clock::now() + std::chrono::milliseconds(settings.m_common.m_timeouts_ms.m_open);
   client.async_run([&](const std::error_code& error, int code) {
     assert(error == rstream::webtty::error::code::operation_timeout);
+    assert(std::chrono::steady_clock::now() >= earliest);
+    assert(saw_upgrade == read_upgrade);
     assert(code == -1);
     ++completions;
     boost::system::error_code ignored;
@@ -1183,7 +1201,8 @@ int main(int argc, char** argv)
 {
   (void)argc;
   (void)argv;
-  check_websocket_handshake_obeys_open_deadline();
+  check_websocket_open_deadline(false);
+  check_websocket_open_deadline(true);
   check_websocket_client_termination(true);
   check_websocket_client_termination(false);
   check_websocket_client_sends_open_stdin_eos_and_heartbeat();

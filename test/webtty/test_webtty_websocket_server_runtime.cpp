@@ -567,12 +567,14 @@ static void check_websocket_server_runs_child_and_closes_normally(unsigned short
 {
   boost::asio::io_context io_context;
   auto websocket = connect_with_retry(io_context, port);
+  std::cerr << "normal child exit: websocket connected" << std::endl;
   write_message(websocket, open_message({
                                "/bin/sh",
                                "-c",
                                "printf 'websocket-stdout'; exit 3",
                            }));
 
+  std::cerr << "normal child exit: open sent" << std::endl;
   bool saw_ack    = false;
   bool saw_stdout = false;
   bool saw_close  = false;
@@ -585,15 +587,18 @@ static void check_websocket_server_runs_child_and_closes_normally(unsigned short
     const auto& message = maybe_message.value();
     switch (message.payload_case()) {
       case protobuf::Message::PayloadCase::kAck:
+        std::cerr << "normal child exit: acknowledged" << std::endl;
         saw_ack = true;
         break;
       case protobuf::Message::PayloadCase::kData:
         if (message.data().type() == protobuf::Data::TYPE_STDOUT && !message.data().has_eos() && message.data().data().find("websocket-stdout") != std::string::npos) {
+          std::cerr << "normal child exit: stdout received" << std::endl;
           saw_stdout = true;
         }
         break;
       case protobuf::Message::PayloadCase::kClose:
         assert(message.close().return_code() == 3);
+        std::cerr << "normal child exit: close received" << std::endl;
         saw_close = true;
         break;
       case protobuf::Message::PayloadCase::kHeartbeat:
