@@ -1,14 +1,14 @@
 # rstream C++ SDK
 
-rstream lets an application publish a service or reach a private service
-through an outbound connection. The C++ SDK embeds that connection in native
-services, gateways and devices. It provides Boost.Asio sockets and acceptors
-that work with Boost.Beast, with the event loop and resource ownership in
-the application.
+The rstream C++ SDK integrates public and private tunnels with Boost.Asio.
+A service opens an outbound connection to the Engine and accepts streams
+on its existing event loop without binding a local TCP port. The resulting
+sockets work directly with Boost.Beast.
 
 | Task | Start here |
 | --- | --- |
 | Run a first application with the published SDK | [Build an application](docs/000-getting-started.md). |
+| Connect two applications over a private byte stream | [Accept and dial by tunnel name](docs/003-tunnel-patterns.md#private-accept-and-dial). |
 | Add a tunnel to an existing Asio or Beast application | [Integrate HTTP, TLS or WebSocket with Beast](docs/004-http-tls-websocket.md). |
 | Compile and test this checkout | [Build from source](docs/001-building-from-source.md). |
 | Evaluate runtimes, deployment and protocol coverage | [Choose an SDK](https://rstream.io/sdks) and see [Editions and plans](https://rstream.io/docs/support/editions). |

@@ -1,8 +1,8 @@
 # Tunnel patterns
 
-The C++ SDK lets a process own a published or private bytestream tunnel.
-Choose an interface based on who creates the tunnel and whether the
-application chooses the transport in code or at startup.
+The C++ SDK offers three ways to manage a tunnel. The choice depends on
+which part of the application owns the connection and whether the transport
+is fixed in code or selected at startup.
 
 ## Direct API, acceptor or URI
 
@@ -65,9 +65,31 @@ for the boundary between cancelling an operation and closing its owner.
 
 ### Private accept and dial
 
-Set `m_publish=false` and choose a name unique in the project. A caller
-can use that name or the tunnel ID to resolve an endpoint using its own
-context. A dial-only process needs a socket.
+Both applications connect outbound to the Engine. The service creates a
+private tunnel with a name unique in the project. It accepts a byte stream
+directly from the tunnel, without binding a local TCP port.
+
+```cpp
+rstrm::client client(executor);
+co_await client.async_connect(asio::use_awaitable);
+
+rstrm::tunnel_properties properties{};
+properties.m_name = std::string("echo");
+properties.m_publish = false;
+properties.m_protocol = rstrm::protocol::tls;
+auto tunnel = co_await client.async_create_tunnel(properties, asio::use_awaitable);
+
+rstrm::socket socket(executor);
+rstrm::endpoint peer;
+co_await tunnel.async_accept(socket, peer, asio::use_awaitable);
+```
+
+Keep the client and tunnel open until the application has finished
+exchanging data on the accepted sockets.
+
+The caller opens a socket on its own executor and dials the existing
+tunnel by name or ID. Pass `boost::none` to use the caller's configured
+Engine.
 
 ```cpp
 auto endpoint = rstrm::make_endpoint(std::string("echo"), boost::none).value();
@@ -75,8 +97,12 @@ rstrm::socket socket(executor);
 co_await socket.async_connect(endpoint, asio::use_awaitable);
 ```
 
-The first argument is the tunnel name or ID. The second argument can supply
-an explicit Engine address. Use a [full verified TLS URI](002-configuration.md#trust-the-engine)
+Both `m_name` and the first argument to `make_endpoint` use
+`boost::optional<std::string>`. For a literal, construct a `std::string`
+as shown above.
+
+To supply an explicit Engine address as the second argument, use a
+[full verified TLS URI](002-configuration.md#trust-the-engine)
 with credentials for that Engine. Use its provisioned context or set the
 socket's token with `settings_socket::m_config.m_token`. Passing just an
 address still allows token selection from the environment or context.
@@ -94,8 +120,9 @@ cmake --build --preset conan-debug --target rstream-example-private-echo
 rstream-example-private-echo
 ```
 
-It prints `Echo: hello`. Its accept and dial cooperate within a bounded
-operation so an error on one side cancels the other.
+It prints `Echo: hello`. The service and caller run as separate coroutines.
+The example waits for both to finish before closing the tunnel. An error
+on either side cancels the other operation.
 
 ## Use a typed rstream acceptor
 
