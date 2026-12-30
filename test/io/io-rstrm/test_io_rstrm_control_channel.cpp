@@ -811,6 +811,7 @@ static void check_client_rejects_invalid_operations_after_connection()
   bool callbacks_rejected        = false;
   bool second_connect_rejected   = false;
   bool invalid_tunnel_rejected   = false;
+  unsigned int guest_completions = 0;
   bool invalid_tcp_rejected      = false;
   bool cross_region_routing_sent = false;
   watchdog test_watchdog(io_context);
@@ -836,6 +837,19 @@ static void check_client_rejects_invalid_operations_after_connection()
     });
 
     rstream::io_rstrm::tunnel_properties properties;
+    rstream::io_rstrm::guest_access guest;
+    assert(guest.method().empty());
+    guest.m_emails = {"a@example.org"};
+    assert(guest.method() == "email");
+    properties.m_guest = guest;
+    client.async_create_tunnel(properties, [&](const boost::system::error_code& ec, rstream::io_rstrm::tunnel rejected) {
+      assert(ec == rstream::io_rstrm::error::code::invalid_configuration);
+      assert(!rejected);
+      ++guest_completions;
+    });
+    guest.m_github_org = "team";
+    assert(guest.method().empty());
+    properties.m_guest = boost::none;
     properties.m_type = "datagram";
     client.async_create_tunnel(properties, [&](const boost::system::error_code& create_error, rstream::io_rstrm::tunnel tunnel) {
       assert(create_error == rstream::io_rstrm::error::code::invalid_configuration);
@@ -870,6 +884,7 @@ static void check_client_rejects_invalid_operations_after_connection()
   assert(callbacks_rejected);
   assert(second_connect_rejected);
   assert(invalid_tunnel_rejected);
+  assert(guest_completions == 1);
   assert(invalid_tcp_rejected);
   assert(cross_region_routing_sent);
 }
